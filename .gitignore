@@ -1,0 +1,9 @@
+.gradle/
+build/
+.kotlin/
+.idea/
+*.iml
+.intellijPlatform/
+local.properties
+.DS_Store
+.tribe/

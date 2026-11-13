@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1200" viewBox="0 0 1200 1200">
+  <defs>
+    <linearGradient id="blur" x1="0" x2="1" y1="0" y2="0">
+      <stop offset="0" stop-color="#60a5fa"/>
+      <stop offset="0.33" stop-color="#34d399"/>
+      <stop offset="0.66" stop-color="#fbbf24"/>
+      <stop offset="1" stop-color="#f472b6"/>
+    </linearGradient>
+    <filter id="soft" x="-10%" y="-40%" width="120%" height="180%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#94a3b8"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="1200" fill="#0f172a"/>
+
+  <g font-family="Helvetica Neue, Helvetica, Arial, sans-serif" fill="#f8fafc">
+    <text x="100" y="120" font-size="30" fill="#94a3b8" letter-spacing="2">LANGCHAIN4J · IN-PROCESS EMBEDDINGS</text>
+    <text x="100" y="192" font-size="56" font-weight="700">Your long chunk is silently</text>
+    <text x="100" y="260" font-size="56" font-weight="700">split and averaged</text>
+
+    <!-- step 1 -->
+    <text x="100" y="352" font-size="28" fill="#cbd5e1">1 · You embed one chunk of 2,000 tokens</text>
+    <g font-size="26" font-weight="600" fill="#0f172a" text-anchor="middle">
+      <rect x="100" y="376" width="255" height="84" rx="10" fill="#60a5fa"/>
+      <text x="227" y="428">payments</text>
+      <rect x="355" y="376" width="255" height="84" fill="#34d399"/>
+      <text x="482" y="428">auth</text>
+      <rect x="610" y="376" width="255" height="84" fill="#fbbf24"/>
+      <text x="737" y="428">refunds</text>
+      <rect x="865" y="376" width="235" height="84" rx="10" fill="#f472b6"/>
+      <text x="982" y="428">logging</text>
+    </g>
+
+    <!-- step 2 -->
+    <text x="100" y="512" font-size="28" fill="#cbd5e1">2 · The library cuts it into parts of 510 tokens</text>
+    <g stroke="#94a3b8" stroke-width="3" fill="none" marker-end="url(#arr)">
+      <path d="M227 530 V566"/>
+      <path d="M482 530 V566"/>
+      <path d="M737 530 V566"/>
+      <path d="M982 530 V566"/>
+    </g>
+    <g font-family="Menlo, monospace" font-size="24" text-anchor="middle">
+      <rect x="122" y="578" width="210" height="84" rx="10" fill="none" stroke="#60a5fa" stroke-width="3"/>
+      <text x="227" y="616" fill="#60a5fa">vector 1</text>
+      <text x="227" y="646" fill="#94a3b8" font-size="20">510 tokens</text>
+      <rect x="377" y="578" width="210" height="84" rx="10" fill="none" stroke="#34d399" stroke-width="3"/>
+      <text x="482" y="616" fill="#34d399">vector 2</text>
+      <text x="482" y="646" fill="#94a3b8" font-size="20">510 tokens</text>
+      <rect x="632" y="578" width="210" height="84" rx="10" fill="none" stroke="#fbbf24" stroke-width="3"/>
+      <text x="737" y="616" fill="#fbbf24">vector 3</text>
+      <text x="737" y="646" fill="#94a3b8" font-size="20">510 tokens</text>
+      <rect x="877" y="578" width="210" height="84" rx="10" fill="none" stroke="#f472b6" stroke-width="3"/>
+      <text x="982" y="616" fill="#f472b6">vector 4</text>
+      <text x="982" y="646" fill="#94a3b8" font-size="20">470 tokens</text>
+    </g>
+
+    <!-- step 3 -->
+    <g stroke="#94a3b8" stroke-width="3" fill="none">
+      <path d="M227 664 V692 H982 V664"/>
+      <path d="M482 664 V692"/>
+      <path d="M737 664 V692"/>
+      <path d="M609 692 V798" marker-end="url(#arr)"/>
+    </g>
+    <text x="100" y="752" font-size="28" fill="#cbd5e1">3 · You get their weighted average</text>
+    <rect x="330" y="812" width="540" height="84" rx="10" fill="url(#blur)" filter="url(#soft)" opacity="0.75"/>
+    <rect x="330" y="812" width="540" height="84" rx="10" fill="#0f172a" opacity="0.35"/>
+    <text x="600" y="865" font-size="30" font-weight="700" text-anchor="middle">one blurred vector about nothing</text>
+
+    <!-- takeaways -->
+    <line x1="100" y1="950" x2="1100" y2="950" stroke="#334155" stroke-width="2"/>
+    <text x="100" y="1012" font-size="38" font-weight="700">No error. No truncation. No warning.</text>
+    <text x="100" y="1068" font-size="26" font-family="Menlo, monospace" fill="#fbbf24">MAX_SEQUENCE_LENGTH = 510  // hardcoded</text>
+    <text x="100" y="1130" font-size="22" fill="#64748b">Source: OnnxBertBiEncoder, langchain4j-embeddings 1.23.0-beta33</text>
+  </g>
+</svg>

@@ -1,0 +1,25 @@
+<idea-plugin>
+    <id>dev.tribeknows</id>
+    <name>TribeKnows</name>
+    <vendor>TribeKnows</vendor>
+    <description><![CDATA[
+        Local AI assistant that knows your project: answers questions about documentation and code
+        with links to the sources and generates tests and CRUD code in the style of your project.
+        Works with Anthropic, OpenAI, Google Gemini, Ollama and any OpenAI-compatible server.
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+
+    <resource-bundle>messages.TribeBundle</resource-bundle>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="TribeKnows" anchor="right" icon="/icons/tribe.svg"
+                    factoryClass="dev.tribeknows.plugin.ui.TribeToolWindowFactory"/>
+        <applicationConfigurable parentId="tools" id="dev.tribeknows.settings" displayName="TribeKnows"
+                                 instance="dev.tribeknows.plugin.settings.TribeConfigurable"/>
+        <statusBarWidgetFactory id="TribeKnowsCore"
+                                implementation="dev.tribeknows.plugin.ui.CoreStatusWidgetFactory"/>
+        <notificationGroup id="TribeKnows" displayType="BALLOON"/>
+        <postStartupActivity implementation="dev.tribeknows.plugin.core.TribeStartupActivity"/>
+    </extensions>
+</idea-plugin>
