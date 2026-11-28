@@ -26,6 +26,8 @@ class TribeToolWindowFactory : ToolWindowFactory, DumbAware {
         toolWindow.contentManager.addContent(factory.createContent(knowledge, "База знаний", false))
         val indexing = IndexingPanel(project, scope, toolWindow.disposable)
         toolWindow.contentManager.addContent(factory.createContent(indexing, "Индексация", false))
+        // Инициализация сервиса — кнопкой в заголовке окна, с любой вкладки
+        com.intellij.openapi.actionSystem.ActionManager.getInstance().getAction("TribeKnows.InitService")?.let { toolWindow.setTitleActions(listOf(it)) }
         TribeCoreService.getInstance().ensureStartedAsync()
     }
 

@@ -49,7 +49,7 @@
                 class="dev.tribeknows.plugin.actions.InitServiceAction"
                 text="TribeKnows: инициализация и анализ сервиса…"
                 description="Зарегистрировать проект как сервис базы знаний и создать заметки об архитектуре, стиле и тестах"
-                icon="/icons/tribe.svg">
+                icon="AllIcons.Actions.Lightning">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
         </action>
         <action id="TribeKnows.QuickAsk"

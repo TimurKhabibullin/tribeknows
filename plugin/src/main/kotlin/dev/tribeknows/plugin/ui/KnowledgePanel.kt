@@ -62,6 +62,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import javax.swing.JComponent
+import javax.swing.JButton
 import javax.swing.JPanel
 import javax.swing.JTree
 import javax.swing.ListSelectionModel
@@ -145,6 +146,20 @@ class KnowledgePanel(
     private var allSources: List<Source> = emptyList()
     private val reloadTimer = Timer(400) { reloadSources() }.apply { isRepeats = false }
 
+    // ---------- Плашка открытого проекта ----------
+
+    private val bannerText = JBLabel().shrinkable()
+    private val bannerButton = JButton()
+    private var bannerAction: () -> Unit = {}
+    private val banner = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+        border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(com.intellij.ui.JBColor.border()), JBUI.Borders.empty(6, 8))
+        background = com.intellij.ui.JBColor.namedColor("Banner.infoBackground", com.intellij.ui.JBColor(0xE6EEF7, 0x25324D))
+        add(bannerText, BorderLayout.CENTER)
+        add(bannerButton, BorderLayout.EAST)
+        isVisible = false
+        bannerButton.addActionListener { bannerAction() }
+    }.shrinkable()
+
     init {
         Disposer.register(parent, this)
         shrinkable(PANEL_MIN_WIDTH)
@@ -189,6 +204,7 @@ class KnowledgePanel(
             secondComponent = right
         }
         add(splitter, BorderLayout.CENTER)
+        add(banner, BorderLayout.NORTH)
 
         tree.addTreeSelectionListener { reloadSources() }
         tree.addMouseListener(object : java.awt.event.MouseAdapter() {
@@ -254,9 +270,10 @@ class KnowledgePanel(
         val selected = selectedScope()
         val projectDir = project.guessProjectDir()?.path
         scope.coreThen(project, "TribeKnows: база знаний", { c ->
-            val own = if (selected == null && projectDir != null) runCatching { c.resolveService(projectDir) }.getOrNull() else null
+            val own = projectDir?.let { runCatching { c.resolveService(it) }.getOrNull() }
             own to c.projects().map { p -> p to c.services(p.id).map { s -> s to runCatching { c.notes(s.id) }.getOrDefault(emptyList()) } }
         }) { (own, data) ->
+            showBanner(own, data.flatMap { it.second }.firstOrNull { it.first.id == own?.id }?.second.orEmpty())
             root.removeAllChildren()
             for ((p, services) in data) {
                 val node = DefaultMutableTreeNode(p)
@@ -273,6 +290,26 @@ class KnowledgePanel(
             // По умолчанию — сервис открытого проекта IDE
             select(selected ?: own?.let { Scope.service(it.id) } ?: data.firstOrNull()?.first?.let { Scope.project(it.id) })
         }
+    }
+
+    /** Открытый проект IDE не в базе знаний или ещё без заметок — подсказка с кнопкой (FR-10.2). */
+    private fun showBanner(own: Service?, notes: List<dev.tribeknows.protocol.NoteInfo>) {
+        when {
+            own == null -> {
+                bannerText.text = "Проект «${project.name}» ещё не в базе знаний: код не проиндексирован, заметок нет."
+                bannerButton.text = "Инициализировать…"
+                bannerAction = { AnalyzeDialog.initialize(project, scope) }
+                banner.isVisible = true
+            }
+            notes.isEmpty() -> {
+                bannerText.text = "Сервис «${own.name}» в базе знаний, но заметок об архитектуре, стиле и тестах ещё нет."
+                bannerButton.text = "Запустить анализ…"
+                bannerAction = { AnalyzeDialog.start(project, scope, own) }
+                banner.isVisible = true
+            }
+            else -> banner.isVisible = false
+        }
+        banner.revalidate()
     }
 
     private fun select(target: Scope?) {
