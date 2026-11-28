@@ -94,7 +94,12 @@ class ChatService(
         val threshold = relevanceThreshold(settings.get().embeddings.id)
         // Выделение — первый фрагмент: модель видит, о чём спрашивают, и может на него сослаться
         val selected = if (ide != null && selection != null) listOf(selectionHit(ide, selection, scopes.firstOrNull()?.scope)) else emptyList()
-        val relevant = selected + relevantHits(result, threshold).filter { h -> selected.none { overlaps(it, h) } }
+        // Код из редактора уже отвечает на «что это»: из базы берутся только фрагменты, где есть слова вопроса,
+        // иначе близкие по смыслу, но чужие документы (другой проект в области) попадают в ответ
+        val fromBase = relevantHits(result, threshold).let { hits ->
+            if (selected.isEmpty()) hits else hits.filter { (it.termCoverage ?: 0.0) >= MIN_TERM_COVERAGE }
+        }
+        val relevant = selected + fromBase.filter { h -> selected.none { overlaps(it, h) } }
 
         if (relevant.isEmpty()) {
             // Отказ до вызова модели: ничего похожего не найдено (FR-6.2)
