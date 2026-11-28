@@ -5,6 +5,7 @@ import com.intellij.notification.NotificationType
 import com.intellij.notification.Notifications
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.project.Project
+import com.intellij.util.ui.JBUI
 import dev.tribeknows.plugin.core.CoreClient
 import dev.tribeknows.plugin.core.TribeCoreService
 import dev.tribeknows.protocol.Scope
@@ -15,6 +16,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.awt.Dimension
+import javax.swing.JComponent
+
+/**
+ * Разрешает компоненту сужаться до [minWidth]. В Swing минимальная ширина подписи или списка равна полной
+ * ширине текста, и одна длинная подсказка не даёт сузить окно инструментов. Сжатая подпись обрезается многоточием.
+ */
+fun <T : JComponent> T.shrinkable(minWidth: Int = 0): T = apply { minimumSize = Dimension(JBUI.scale(minWidth), 0) }
+
+/** Минимальная ширина вкладок окна TribeKnows. */
+const val PANEL_MIN_WIDTH = 220
 
 /** Область в списках выбора: проект целиком или сервис. `scope == null` — без базы знаний. */
 data class ScopeItem(val scope: Scope?, val label: String, val projectId: String?) {

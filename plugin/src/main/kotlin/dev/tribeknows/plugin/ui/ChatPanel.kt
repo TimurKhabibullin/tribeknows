@@ -57,10 +57,10 @@ class ChatPanel(
     private val scope: CoroutineScope,
     parent: Disposable,
 ) : JPanel(BorderLayout()), Disposable {
-    private val messagesPanel = JPanel(VerticalLayout(JBUI.scale(10))).apply { border = JBUI.Borders.empty(8) }
-    private val scroll = JBScrollPane(messagesPanel).apply { border = JBUI.Borders.empty() }
-    private val scopeBox = ComboBox<ScopeItem>().apply { renderer = com.intellij.ui.SimpleListCellRenderer.create("") { it.label } }
-    private val statusLabel = JBLabel().apply { foreground = UIUtil.getContextHelpForeground() }
+    private val messagesPanel = WidthTrackingPanel(VerticalLayout(JBUI.scale(10))).apply { border = JBUI.Borders.empty(8) }
+    private val scroll = JBScrollPane(messagesPanel, JBScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JBScrollPane.HORIZONTAL_SCROLLBAR_NEVER).apply { border = JBUI.Borders.empty() }
+    private val scopeBox = ComboBox<ScopeItem>().apply { renderer = com.intellij.ui.SimpleListCellRenderer.create("") { it.label } }.shrinkable(60)
+    private val statusLabel = JBLabel().apply { foreground = UIUtil.getContextHelpForeground() }.shrinkable()
     private val input = JBTextArea(3, 0).apply {
         lineWrap = true
         wrapStyleWord = true
@@ -79,6 +79,7 @@ class ChatPanel(
 
     init {
         Disposer.register(parent, this)
+        shrinkable(PANEL_MIN_WIDTH)
         val top = JPanel(BorderLayout()).apply {
             border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(4))
             add(JBLabel("Область: "), BorderLayout.WEST)
@@ -328,7 +329,20 @@ class ChatPanel(
         private var pending: (() -> String)? = null
         private val timer = Timer(100) { pending?.let { render(it(), false) }; pending = null }.apply { isRepeats = false }
 
-        private val pane = JEditorPane().apply {
+        private var lastWidth = -1
+        private val pane = object : JEditorPane() {
+            /** Высота по текущей ширине сообщения, а не по длине самой длинной строки. */
+            override fun getPreferredSize(): java.awt.Dimension {
+                val w = this@MessageView.width
+                if (w <= 0) return super.getPreferredSize()
+                val ins = insets
+                val root = getUI().getRootView(this)
+                root.setSize((w - ins.left - ins.right).coerceAtLeast(1).toFloat(), Int.MAX_VALUE.toFloat())
+                val h = root.getPreferredSpan(javax.swing.text.View.Y_AXIS) + ins.top + ins.bottom
+                return java.awt.Dimension(w, kotlin.math.ceil(h).toInt())
+            }
+            override fun getMinimumSize() = java.awt.Dimension(0, preferredSize.height)
+        }.apply {
             isEditable = false
             isOpaque = false
             editorKit = HTMLEditorKitBuilder().withWordWrapViewFactory().build()
@@ -353,7 +367,18 @@ class ChatPanel(
             }
             add(title, BorderLayout.NORTH)
             add(pane, BorderLayout.CENTER)
+            // Ширина изменилась — пересчитать переносы и высоту.
+            addComponentListener(object : java.awt.event.ComponentAdapter() {
+                override fun componentResized(e: java.awt.event.ComponentEvent) {
+                    if (width != lastWidth) {
+                        lastWidth = width
+                        revalidate()
+                    }
+                }
+            })
         }
+
+        override fun getMinimumSize(): java.awt.Dimension = java.awt.Dimension(0, super.getMinimumSize().height)
 
         fun scheduleRender(text: () -> String) {
             SwingUtilities.invokeLater {
@@ -386,4 +411,17 @@ class ChatPanel(
             scrollToBottom()
         }
     }
+}
+
+/**
+ * Список сообщений по ширине видимой области: без этого текст ответа не переносится
+ * и уезжает вправо под горизонтальную прокрутку. Ширина меняется вместе с окном.
+ */
+private class WidthTrackingPanel(layout: java.awt.LayoutManager) : JPanel(layout), javax.swing.Scrollable {
+    override fun getPreferredScrollableViewportSize(): java.awt.Dimension = preferredSize
+    override fun getScrollableUnitIncrement(r: java.awt.Rectangle, orientation: Int, direction: Int) = JBUI.scale(16)
+    override fun getScrollableBlockIncrement(r: java.awt.Rectangle, orientation: Int, direction: Int) =
+        if (orientation == javax.swing.SwingConstants.VERTICAL) r.height else r.width
+    override fun getScrollableTracksViewportWidth() = true
+    override fun getScrollableTracksViewportHeight() = false
 }

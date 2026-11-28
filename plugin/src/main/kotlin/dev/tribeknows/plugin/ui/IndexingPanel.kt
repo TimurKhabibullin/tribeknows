@@ -76,13 +76,14 @@ class IndexingPanel(
     }
 
     private val banner = JPanel(VerticalLayout(JBUI.scale(4))).apply { border = JBUI.Borders.empty(4, 8) }
-    private val downloadLabel = JBLabel().apply { foreground = UIUtil.getContextHelpForeground() }
-    private val rebuildLabel = JBLabel().apply { foreground = JBColor.ORANGE }
+    private val downloadLabel = JBLabel().apply { foreground = UIUtil.getContextHelpForeground() }.shrinkable()
+    private val rebuildLabel = JBLabel().apply { foreground = JBColor.ORANGE }.shrinkable()
     private val rebuildButton = JButton("Пересобрать индексы").apply { isVisible = false }
     private val reloadTimer = Timer(300) { reload() }.apply { isRepeats = false }
 
     init {
         Disposer.register(parent, this)
+        shrinkable(PANEL_MIN_WIDTH)
         val toolbar = ActionManager.getInstance().createActionToolbar("TribeIndexing", DefaultActionGroup(
             object : AnAction() {
                 override fun actionPerformed(e: AnActionEvent) {

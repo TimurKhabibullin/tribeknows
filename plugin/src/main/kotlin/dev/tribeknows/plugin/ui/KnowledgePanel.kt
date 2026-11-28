@@ -104,7 +104,7 @@ class KnowledgePanel(
         emptyText.appendSecondaryText("Создать проект", SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) { createProject() }
     }
 
-    private val statusFilter = ComboBox(arrayOf("Все", "Готовы", "В очереди", "С ошибками"))
+    private val statusFilter = ComboBox(arrayOf("Все", "Готовы", "В очереди", "С ошибками")).shrinkable(60)
     private val sourcesModel = ListTableModel<Source>(
         column("Документ") { it.fileName },
         column("Состояние") { statusText(it.status) },
@@ -118,12 +118,13 @@ class KnowledgePanel(
         columnModel.getColumn(0).preferredWidth = 260
         columnModel.getColumn(4).preferredWidth = 260
     }
-    private val scopeTitle = JBLabel().apply { border = JBUI.Borders.empty(4, 8) }
+    private val scopeTitle = JBLabel().apply { border = JBUI.Borders.empty(4, 8) }.shrinkable()
     private var allSources: List<Source> = emptyList()
     private val reloadTimer = Timer(400) { reloadSources() }.apply { isRepeats = false }
 
     init {
         Disposer.register(parent, this)
+        shrinkable(PANEL_MIN_WIDTH)
         val treeToolbar = ActionManager.getInstance().createActionToolbar("TribeKnowledgeTree", DefaultActionGroup(
             action("Новый проект", AllIcons.General.Add) { createProject() },
             action("Добавить сервис (папку репозитория или модули)", AllIcons.Nodes.Module) { addService() },
@@ -143,20 +144,20 @@ class KnowledgePanel(
         val left = JPanel(BorderLayout()).apply {
             add(treeToolbar.component, BorderLayout.NORTH)
             add(JBScrollPane(tree), BorderLayout.CENTER)
-        }
+        }.shrinkable(80)
         val filterRow = JPanel(BorderLayout()).apply {
             add(sourcesToolbar.component, BorderLayout.WEST)
             add(JPanel(BorderLayout()).apply { add(JBLabel("Показать: "), BorderLayout.WEST); add(statusFilter, BorderLayout.CENTER) }, BorderLayout.EAST)
-        }
+        }.shrinkable()
         val hint = JBLabel("Перетащите файлы или папки сюда: PDF, DOC/DOCX, HTML, MHTML, webarchive, Markdown, TXT").apply {
             foreground = UIUtil.getContextHelpForeground()
             border = JBUI.Borders.empty(4, 8)
-        }
+        }.shrinkable()
         val right = JPanel(BorderLayout()).apply {
             add(JPanel(VerticalLayout(0)).apply { add(scopeTitle); add(filterRow) }, BorderLayout.NORTH)
             add(JBScrollPane(sourcesTable), BorderLayout.CENTER)
             add(hint, BorderLayout.SOUTH)
-        }
+        }.shrinkable(120)
         val splitter = JBSplitter(false, 0.35f).apply {
             firstComponent = left
             secondComponent = right
