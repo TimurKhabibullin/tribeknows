@@ -2,6 +2,14 @@ package dev.tribeknows.plugin.core
 
 import dev.tribeknows.protocol.AddSourcesRequest
 import dev.tribeknows.protocol.AddSourcesResponse
+import dev.tribeknows.protocol.AnalysisEstimate
+import dev.tribeknows.protocol.AnalysisPaths
+import dev.tribeknows.protocol.AnalyzeRequest
+import dev.tribeknows.protocol.Job
+import dev.tribeknows.protocol.NoteInfo
+import dev.tribeknows.protocol.ProjectSettingsRequest
+import dev.tribeknows.protocol.ServiceNotes
+import dev.tribeknows.protocol.ServiceSettingsRequest
 import dev.tribeknows.protocol.ApiPaths
 import dev.tribeknows.protocol.ChatHistory
 import dev.tribeknows.protocol.ChatSummary
@@ -184,6 +192,36 @@ class CoreClient(val descriptor: CoreDescriptor) {
     fun codeInfo(serviceId: String): CodeIndexInfo = decode(CodeIndexInfo.serializer(), send(get(CodePaths.code(serviceId), DEFAULT_TIMEOUT)))
 
     fun reindexCode(serviceId: String) { send(post(CodePaths.codeReindex(serviceId), null, LONG_TIMEOUT)) }
+
+    fun estimateAnalysis(serviceId: String, notes: List<String> = ServiceNotes.ALL): AnalysisEstimate = decode(
+        AnalysisEstimate.serializer(),
+        send(post(AnalysisPaths.estimate(serviceId), encode(AnalyzeRequest.serializer(), AnalyzeRequest(notes)), LONG_TIMEOUT)),
+    )
+
+    fun analyze(serviceId: String, notes: List<String>): Job = decode(
+        Job.serializer(),
+        send(post(AnalysisPaths.analyze(serviceId), encode(AnalyzeRequest.serializer(), AnalyzeRequest(notes)), LONG_TIMEOUT)),
+    )
+
+    fun notes(serviceId: String): List<NoteInfo> = decode(ListSerializer(NoteInfo.serializer()), send(get(AnalysisPaths.notes(serviceId), DEFAULT_TIMEOUT)))
+
+    fun acceptNote(serviceId: String, name: String) { send(post(AnalysisPaths.noteAccept(serviceId, name), null, DEFAULT_TIMEOUT)) }
+
+    fun rejectNote(serviceId: String, name: String) { send(post(AnalysisPaths.noteReject(serviceId, name), null, DEFAULT_TIMEOUT)) }
+
+    fun setKeepNotesInGit(serviceId: String, keep: Boolean): Service = decode(
+        Service.serializer(),
+        send(request(AnalysisPaths.serviceSettings(serviceId), DEFAULT_TIMEOUT).PUT(
+            HttpRequest.BodyPublishers.ofString(encode(ServiceSettingsRequest.serializer(), ServiceSettingsRequest(keep))),
+        )),
+    )
+
+    fun setLocalOnly(projectId: String, localOnly: Boolean): Project = decode(
+        Project.serializer(),
+        send(request(AnalysisPaths.projectSettings(projectId), DEFAULT_TIMEOUT).PUT(
+            HttpRequest.BodyPublishers.ofString(encode(ProjectSettingsRequest.serializer(), ProjectSettingsRequest(localOnly))),
+        )),
+    )
 
     fun search(r: SearchRequest): SearchResponse =
         decode(SearchResponse.serializer(), send(post(KnowledgePaths.SEARCH, encode(SearchRequest.serializer(), r), LONG_TIMEOUT)))

@@ -38,6 +38,7 @@ import dev.tribeknows.plugin.core.CoreClient
 import dev.tribeknows.plugin.core.TribeCoreService
 import dev.tribeknows.protocol.AddSourcesResponse
 import dev.tribeknows.protocol.CodeIndexInfo
+import dev.tribeknows.protocol.NoteStatus
 import dev.tribeknows.protocol.CoreEvent
 import dev.tribeknows.protocol.Job
 import dev.tribeknows.protocol.JobState
@@ -100,6 +101,15 @@ class KnowledgePanel(
                         append(o.name)
                         append("  " + o.rootPath, SimpleTextAttributes.GRAYED_ATTRIBUTES)
                     }
+                    is NoteNode -> {
+                        icon = AllIcons.FileTypes.Text
+                        append(o.note.name + ".md")
+                        when {
+                            o.note.proposedPath != null -> append("  есть новая версия от анализа", SimpleTextAttributes.LINK_ATTRIBUTES)
+                            o.note.status == NoteStatus.EDITED -> append("  правлена вручную", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+                            o.note.status == NoteStatus.CUSTOM -> append("  своя заметка", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+                        }
+                    }
                     else -> append(o?.toString().orEmpty())
                 }
             }
@@ -142,6 +152,9 @@ class KnowledgePanel(
             action("Новый проект", AllIcons.General.Add) { createProject() },
             action("Добавить сервис (папку репозитория или модули)", AllIcons.Nodes.Module) { addService() },
             action("Переименовать проект", AllIcons.Actions.Edit, { selectedProject() != null && selectedService() == null }) { renameProject() },
+            action("Анализ сервиса: заметки об архитектуре, стиле, тестах…", AllIcons.Actions.Lightning, { selectedService() != null }) {
+                selectedService()?.let { AnalyzeDialog.start(project, scope, it) }
+            },
             action("Удалить проект или сервис", AllIcons.General.Remove, { selectedProject() != null }) { deleteSelected() },
             action("Обновить", AllIcons.Actions.Refresh) { reloadTree() },
         ), true).apply { targetComponent = tree }
@@ -178,6 +191,28 @@ class KnowledgePanel(
         add(splitter, BorderLayout.CENTER)
 
         tree.addTreeSelectionListener { reloadSources() }
+        tree.addMouseListener(object : java.awt.event.MouseAdapter() {
+            override fun mouseClicked(e: java.awt.event.MouseEvent) {
+                if (e.clickCount == 2) selectedNote()?.let { openNote(it) }
+            }
+        })
+        PopupHandler.installPopupMenu(tree, DefaultActionGroup(
+            action("Открыть заметку", AllIcons.Actions.MenuOpen, { selectedNote() != null }) { selectedNote()?.let { openNote(it) } },
+            action("Сравнить с новой версией…", AllIcons.Actions.Diff, { selectedNote()?.note?.proposedPath != null }) {
+                selectedNote()?.let { n -> NoteReview.show(project, scope, n.serviceId, n.note) { reloadTree() } }
+            },
+            action("Анализ сервиса…", AllIcons.Actions.Lightning, { selectedService() != null }) {
+                selectedService()?.let { AnalyzeDialog.start(project, scope, it) }
+            },
+            toggle("Хранить заметки в git", { selectedService()?.keepNotesInGit }) { keep ->
+                val s = selectedService() ?: return@toggle
+                scope.core(project, "TribeKnows: настройки сервиса") { it.setKeepNotesInGit(s.id, keep) }
+            },
+            toggle("Только локальные модели", { if (selectedService() == null) selectedProject()?.localOnly else null }) { local ->
+                val p = selectedProject() ?: return@toggle
+                scope.core(project, "TribeKnows: настройки проекта") { it.setLocalOnly(p.id, local) }
+            },
+        ), "TribeKnowledgeTreePopup")
         statusFilter.addActionListener { applyFilter() }
         sourcesTable.addMouseListener(object : java.awt.event.MouseAdapter() {
             override fun mouseClicked(e: java.awt.event.MouseEvent) {
@@ -204,6 +239,7 @@ class KnowledgePanel(
                         is CoreEvent.SourceChanged -> if (e.source.scope == selectedScope()) reloadTimer.restart()
                         is CoreEvent.SourceDeleted -> if (e.scope == selectedScope()) reloadTimer.restart()
                         is CoreEvent.CodeIndexChanged -> if (e.info.serviceId == selectedService()?.id) showCode(e.info)
+                        is CoreEvent.AnalysisFinished -> analysisFinished(e.result)
                         is CoreEvent.JobChanged -> if (e.job.type == JobType.CODE_INDEX && e.job.scope == selectedScope()) showCodeJob(e.job)
                         else -> Unit
                     }
@@ -216,15 +252,22 @@ class KnowledgePanel(
 
     private fun reloadTree() {
         val selected = selectedScope()
-        scope.coreThen(project, "TribeKnows: база знаний", { c -> c.projects().map { it to c.services(it.id) } }) { data ->
+        scope.coreThen(project, "TribeKnows: база знаний", { c ->
+            c.projects().map { p -> p to c.services(p.id).map { s -> s to runCatching { c.notes(s.id) }.getOrDefault(emptyList()) } }
+        }) { data ->
             root.removeAllChildren()
             for ((p, services) in data) {
                 val node = DefaultMutableTreeNode(p)
-                services.forEach { node.add(DefaultMutableTreeNode(it)) }
+                for ((s, notes) in services) {
+                    val serviceNode = DefaultMutableTreeNode(s)
+                    notes.forEach { serviceNode.add(DefaultMutableTreeNode(NoteNode(s.id, it))) }
+                    node.add(serviceNode)
+                }
                 root.add(node)
             }
             treeModel.reload()
-            for (i in 0 until tree.rowCount) tree.expandRow(i)
+            // Раскрываются проекты, заметки сервисов остаются свёрнутыми
+            for (i in 0 until root.childCount) tree.expandPath(TreePath(arrayOf(root, root.getChildAt(i))))
             select(selected ?: data.firstOrNull()?.first?.let { Scope.project(it.id) })
         }
     }
@@ -245,7 +288,49 @@ class KnowledgePanel(
         if (node != null) tree.selectionPath = TreePath(node.path) else reloadSources()
     }
 
-    private fun selectedNode(): Any? = (tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject
+    /** Узел заметки относится к своему сервису: справа показываются документы сервиса. */
+    private fun selectedNode(): Any? {
+        val node = tree.lastSelectedPathComponent as? DefaultMutableTreeNode ?: return null
+        val o = node.userObject
+        return if (o is NoteNode) (node.parent as? DefaultMutableTreeNode)?.userObject else o
+    }
+
+    private fun selectedNote(): NoteNode? = (tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? NoteNode
+
+    private fun openNote(n: NoteNode) {
+        if (n.note.proposedPath != null) {
+            NoteReview.show(project, scope, n.serviceId, n.note) { reloadTree() }
+            return
+        }
+        val file = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath(n.note.path) ?: return
+        com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).openFile(file, true)
+    }
+
+    private fun analysisFinished(r: dev.tribeknows.protocol.AnalysisResult) {
+        reloadTree()
+        val name = (0 until root.childCount).asSequence()
+            .flatMap { i -> (root.getChildAt(i) as DefaultMutableTreeNode).children().asSequence() }
+            .mapNotNull { (it as DefaultMutableTreeNode).userObject as? Service }
+            .firstOrNull { it.id == r.serviceId }?.name ?: "сервис"
+        val text = when {
+            r.error != null -> "Анализ «$name» не выполнен: ${r.error}"
+            else -> buildString {
+                append("Анализ «$name» завершён. Заметок записано: ${r.written.size}.")
+                if (r.proposed.isNotEmpty()) append(" Правленные вручную: ${r.proposed.joinToString()} — новые версии ждут сравнения в дереве «База знаний».")
+                if (r.removedClaims > 0) append(" Удалено утверждений со ссылками на несуществующие файлы: ${r.removedClaims}.")
+            }
+        }
+        val type = if (r.error != null) com.intellij.notification.NotificationType.WARNING else com.intellij.notification.NotificationType.INFORMATION
+        val notification = com.intellij.notification.Notification("TribeKnows", "TribeKnows", text, type)
+        if (r.error == null && r.written.isNotEmpty()) {
+            notification.addAction(com.intellij.notification.NotificationAction.createSimpleExpiring("Открыть заметки") {
+                scope.coreThen(project, "TribeKnows: заметки", { it.notes(r.serviceId) }) { notes ->
+                    notes.firstOrNull { it.name == r.written.first() }?.let { openNote(NoteNode(r.serviceId, it)) }
+                }
+            })
+        }
+        com.intellij.notification.Notifications.Bus.notify(notification, project)
+    }
 
     private fun selectedService(): Service? = selectedNode() as? Service
 
@@ -498,6 +583,17 @@ class KnowledgePanel(
             override fun valueOf(item: Source): String = value(item)
         }
 
+        /** Флажок в меню: [state] `null` — пункт скрыт. */
+        private fun toggle(text: String, state: () -> Boolean?, set: (Boolean) -> Unit) = object : com.intellij.openapi.actionSystem.ToggleAction(text) {
+            override fun isSelected(e: AnActionEvent) = state() == true
+            override fun setSelected(e: AnActionEvent, value: Boolean) = set(value)
+            override fun update(e: AnActionEvent) {
+                super.update(e)
+                e.presentation.isEnabledAndVisible = state() != null
+            }
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+        }
+
         private fun action(text: String, icon: javax.swing.Icon, enabled: () -> Boolean = { true }, run: () -> Unit) =
             object : AnAction(text, null, icon) {
                 override fun actionPerformed(e: AnActionEvent) = run()
@@ -508,3 +604,6 @@ class KnowledgePanel(
             }
     }
 }
+
+/** Заметка сервиса в дереве. */
+private data class NoteNode(val serviceId: String, val note: dev.tribeknows.protocol.NoteInfo)

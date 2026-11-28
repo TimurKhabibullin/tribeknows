@@ -24,7 +24,13 @@ object KnowledgePaths {
 // ---------- Реестр ----------
 
 @Serializable
-data class Project(val id: String, val name: String, val createdAt: Long)
+data class Project(
+    val id: String,
+    val name: String,
+    val createdAt: Long,
+    /** Режим «только локальные модели» (FR-9.5): облачные вызовы для проекта запрещены. */
+    val localOnly: Boolean = false,
+)
 
 @Serializable
 enum class ServiceKind { REPOSITORY, MODULE }
@@ -37,6 +43,8 @@ data class Service(
     val rootPath: String,
     val kind: ServiceKind,
     val createdAt: Long,
+    /** «Хранить заметки в git» (FR-3.8): `.tribe/` не добавляется в `.git/info/exclude`. */
+    val keepNotesInGit: Boolean = false,
 )
 
 @Serializable
@@ -74,6 +82,7 @@ data class ServiceYaml(
     val name: String,
     val project: String,
     val id: String? = null,
+    val keepNotesInGit: Boolean = false,
 )
 
 @Serializable
@@ -197,6 +206,10 @@ sealed interface CoreEvent {
     @Serializable
     @SerialName("code_index")
     data class CodeIndexChanged(val info: CodeIndexInfo) : CoreEvent
+
+    @Serializable
+    @SerialName("analysis")
+    data class AnalysisFinished(val result: AnalysisResult) : CoreEvent
 
     @Serializable
     @SerialName("model_download")

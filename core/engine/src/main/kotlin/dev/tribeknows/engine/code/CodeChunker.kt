@@ -20,6 +20,8 @@ data class CodeChunk(
     val kind: SymbolKind,
     /** Контекст для поиска и эмбеддинга: класс, метод или раздел файла. */
     val headingPath: List<String>,
+    /** Первая фраза комментария класса: метод без неё теряет смысл для поиска на естественном языке. */
+    val context: String? = null,
 )
 
 /** Объявление типа — для анализа сервиса и подбора образцов. */
@@ -94,6 +96,9 @@ class CodeChunker(
         val chunks = ArrayList<CodeChunk>()
 
         /** Строки [from..to] (с нуля) одним фрагментом или несколькими, если не помещаются в предел. */
+        /** Комментарий текущего класса — добавляется к фрагментам его членов. */
+        var context: String? = null
+
         fun range(from: Int, to: Int, symbol: String?, kind: SymbolKind, heading: List<String>) {
             var a = from
             var b = to
@@ -107,7 +112,7 @@ class CodeChunker(
         }
 
         fun emit(text: String, from: Int, to: Int, symbol: String?, kind: SymbolKind, heading: List<String>) {
-            chunks += CodeChunk(chunks.size, text, from + 1, to + 1, symbol, kind, heading)
+            chunks += CodeChunk(chunks.size, text, from + 1, to + 1, symbol, kind, heading, context)
         }
 
         /** Делит диапазон строк на куски не длиннее предела, предпочитая пустые строки как границы. */
@@ -262,7 +267,29 @@ class CodeChunker(
             return info
         }
 
+        /** Первая фраза KDoc или Javadoc над объявлением. */
+        private fun docOf(node: TSNode): String? {
+            val (from, _) = extendedRange(node)
+            val text = lines.subList(from, node.startPoint.row).map { it.trim() }
+                .filter { it.startsWith("/**") || it.startsWith("*") || it.startsWith("//") }
+                .joinToString(" ") { it.removePrefix("/**").removePrefix("*/").removePrefix("*").removePrefix("//").removeSuffix("*/").trim() }
+                .replace(Regex("\\s+"), " ").trim()
+            if (text.isEmpty()) return null
+            val sentence = Regex("^(.{20,}?[.!?])(\\s|$)").find(text)?.groupValues?.get(1) ?: text
+            return sentence.take(200)
+        }
+
         private fun emitType(node: TSNode, outer: List<String>) {
+            val outerContext = emitter.context
+            emitter.context = docOf(node) ?: outerContext
+            try {
+                emitTypeBody(node, outer)
+            } finally {
+                emitter.context = outerContext
+            }
+        }
+
+        private fun emitTypeBody(node: TSNode, outer: List<String>) {
             val name = nameOf(node, spec.typeNames) ?: if (node.type == "companion_object") "Companion" else "?"
             val path = outer + name
             val info = types.firstOrNull { it.lineStart - 1 == extendedRange(node).first && it.name == name }

@@ -4,6 +4,7 @@ import com.charleskorn.kaml.Yaml
 import com.charleskorn.kaml.YamlConfiguration
 import dev.tribeknows.engine.EventBus
 import dev.tribeknows.engine.db.Db
+import dev.tribeknows.engine.db.int
 import dev.tribeknows.engine.db.long
 import dev.tribeknows.engine.db.str
 import dev.tribeknows.protocol.CoreEvent
@@ -154,7 +155,9 @@ class Registry(private val db: Db, private val events: EventBus) {
         val name = yamlData.name.takeIf { n -> services(project.id).none { it.name.equals(n, true) } }
             ?: "${yamlData.name}-${dir.fileName}"
         log.info("Сервис «{}» подхвачен из {}", name, dir)
-        return createService(project.id, name, dir.toString(), kindOf(dir), writeServiceYaml = false, id = yamlData.id)
+        val created = createService(project.id, name, dir.toString(), kindOf(dir), writeServiceYaml = false, id = yamlData.id)
+        if (yamlData.keepNotesInGit) db.update("UPDATE service SET keep_notes_in_git = 1 WHERE id = ?", created.id)
+        return service(created.id)
     }
 
     private fun kindOf(dir: Path): ServiceKind =
@@ -175,7 +178,52 @@ class Registry(private val db: Db, private val events: EventBus) {
             dir.resolve("service.yaml"),
             "# Описание сервиса для TribeKnows. Файл можно хранить в git.\n" + yaml.encodeToString(ServiceYaml.serializer(), data),
         )
-        GitExclude.ensureExcluded(root, ".tribe/")
+        if (!data.keepNotesInGit) GitExclude.ensureExcluded(root, ".tribe/")
+    }
+
+    // ---------- Настройки проекта и сервиса ----------
+
+    /** Режим «только локальные модели» (FR-9.5). */
+    fun setLocalOnly(projectId: String, localOnly: Boolean): Project {
+        project(projectId) ?: throw RegistryException("Проект не найден")
+        db.update("UPDATE project SET local_only = ? WHERE id = ?", localOnly, projectId)
+        events.emit(CoreEvent.RegistryChanged)
+        return project(projectId)!!
+    }
+
+    /** Область относится к проекту в режиме «только локальные модели». */
+    fun isLocalOnly(scope: dev.tribeknows.protocol.Scope): Boolean = when (scope.kind) {
+        dev.tribeknows.protocol.ScopeKind.PROJECT -> project(scope.id)?.localOnly == true
+        dev.tribeknows.protocol.ScopeKind.SERVICE -> projectOf(scope.id)?.localOnly == true
+    }
+
+    /** Проект области поиска или сервиса: для проверки режима «только локальные модели». */
+    fun projectOf(serviceId: String): Project? = service(serviceId)?.let { project(it.projectId) }
+
+    /**
+     * «Хранить заметки в git» (FR-3.8): включение убирает `.tribe/` из `.git/info/exclude`,
+     * выключение возвращает исключение. Уже закоммиченные файлы не трогаются.
+     */
+    fun setKeepNotesInGit(serviceId: String, keep: Boolean): Service {
+        val s = service(serviceId) ?: throw RegistryException("Сервис не найден")
+        db.update("UPDATE service SET keep_notes_in_git = ? WHERE id = ?", keep, serviceId)
+        val root = Path.of(s.rootPath)
+        if (keep) GitExclude.remove(root, ".tribe/") else GitExclude.ensureExcluded(root, ".tribe/")
+        val yamlData = readServiceYaml(root)
+        if (yamlData != null) {
+            runCatching { writeServiceYaml(root, yamlData.copy(keepNotesInGit = keep)) }
+                .onFailure { log.warn("Не удалось обновить service.yaml в {}: {}", root, it.message) }
+        }
+        events.emit(CoreEvent.RegistryChanged)
+        return service(serviceId)!!
+    }
+
+    /** Перед записью заметок: `.tribe/` исключается из git, если пользователь не решил иначе. */
+    fun ensureNotesDir(service: Service): Path {
+        val dir = Path.of(service.rootPath).resolve(".tribe")
+        Files.createDirectories(dir)
+        if (!service.keepNotesInGit) GitExclude.ensureExcluded(Path.of(service.rootPath), ".tribe/")
+        return dir
     }
 
     // ---------- Вспомогательное ----------
@@ -187,7 +235,7 @@ class Registry(private val db: Db, private val events: EventBus) {
         return clean
     }
 
-    private fun project(rs: ResultSet) = Project(rs.str("id"), rs.str("name"), rs.long("created_at"))
+    private fun project(rs: ResultSet) = Project(rs.str("id"), rs.str("name"), rs.long("created_at"), rs.int("local_only") != 0)
 
     private fun service(rs: ResultSet) = Service(
         id = rs.str("id"),
@@ -196,6 +244,7 @@ class Registry(private val db: Db, private val events: EventBus) {
         rootPath = rs.str("root_path"),
         kind = ServiceKind.valueOf(rs.str("kind")),
         createdAt = rs.long("created_at"),
+        keepNotesInGit = rs.int("keep_notes_in_git") != 0,
     )
 
     companion object {

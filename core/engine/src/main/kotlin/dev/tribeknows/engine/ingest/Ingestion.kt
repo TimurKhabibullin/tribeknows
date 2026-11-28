@@ -277,6 +277,7 @@ class Ingestion(
         var s = store.save(source.copy(status = SourceStatus.INDEXING, error = null))
         events.emit(CoreEvent.SourceChanged(s))
         return try {
+            if (embeddings.isCloud && registry.isLocalOnly(s.scope)) throw IllegalStateException("Для проекта включён режим «только локальные модели», а эмбеддинги считает облачный провайдер. Выберите встроенную модель или Ollama в настройках")
             val doc = DocumentParser.parse(Path.of(s.storedPath), s.format)
             val provider = embeddings.current()
             val index = indexes.index(s.scope)

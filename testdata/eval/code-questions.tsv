@@ -1,0 +1,33 @@
+# вопрос	ожидаемый файл (путь от корня репозитория TribeKnows)
+Где проверяется, что номера источников в ответе модели существуют?	core/engine/src/main/kotlin/dev/tribeknows/engine/ChatService.kt
+Как ядро решает завершиться по простою?	core/server/src/main/kotlin/dev/tribeknows/server/ActivityTracker.kt
+Где ядро записывает файл с портом и токеном для клиентов?	core/server/src/main/kotlin/dev/tribeknows/server/CoreServer.kt
+Как определяется сервис по пути к файлу или рабочему каталогу?	core/engine/src/main/kotlin/dev/tribeknows/engine/registry/Registry.kt
+Где задаётся вес полнотекстового поиска при объединении рангов?	core/engine/src/main/kotlin/dev/tribeknows/engine/search/SearchService.kt
+Как разбирается сохранённая страница Safari webarchive?	core/engine/src/main/kotlin/dev/tribeknows/engine/ingest/ArchiveFormats.kt
+Как документ режется на фрагменты по заголовкам и страницам?	core/engine/src/main/kotlin/dev/tribeknows/engine/ingest/Chunker.kt
+Where is the Lucene codec that allows vectors up to 4096 dimensions?	core/engine/src/main/kotlin/dev/tribeknows/engine/index/TribeCodec.kt
+How does the IDE plugin launch the core process?	plugin/src/main/kotlin/dev/tribeknows/plugin/core/CoreLauncher.kt
+Где плагин хранит ключи API провайдеров?	plugin/src/main/kotlin/dev/tribeknows/plugin/settings/TribeSecrets.kt
+Как разбирается поток событий Server-Sent Events?	plugin/src/main/kotlin/dev/tribeknows/plugin/core/SseParser.kt
+Где учитываются правила .gitignore при обходе файлов сервиса?	core/engine/src/main/kotlin/dev/tribeknows/engine/code/CodeFiles.kt
+Как определяется, что класс — контроллер, репозиторий или сущность?	core/engine/src/main/kotlin/dev/tribeknows/engine/code/CodeChunker.kt
+Где хранится снимок файлов кода для инкрементальной переиндексации?	core/engine/src/main/kotlin/dev/tribeknows/engine/code/FileStateStore.kt
+Как повторный анализ не затирает ручные правки заметок?	core/engine/src/main/kotlin/dev/tribeknows/engine/analysis/NoteFiles.kt
+Где удаляются утверждения заметки со ссылками на несуществующие файлы?	core/engine/src/main/kotlin/dev/tribeknows/engine/analysis/NoteFiles.kt
+Как считается ранг файла для карты репозитория?	core/engine/src/main/kotlin/dev/tribeknows/engine/analysis/FactsCollector.kt
+Where are dependencies from the Gradle version catalog resolved?	core/engine/src/main/kotlin/dev/tribeknows/engine/analysis/BuildFiles.kt
+Как ограничивается объём одного запроса к модели при анализе сервиса?	core/engine/src/main/kotlin/dev/tribeknows/engine/analysis/ServiceAnalyzer.kt
+Где ответ модели проверяется на режим только локальных моделей?	core/engine/src/main/kotlin/dev/tribeknows/engine/ChatService.kt
+Как скачивается встроенная модель эмбеддингов и проверяется её контрольная сумма?	core/llm/src/main/kotlin/dev/tribeknows/llm/embed/LocalModels.kt
+Где модель ONNX превращает текст в вектор с префиксом query или passage?	core/llm/src/main/kotlin/dev/tribeknows/llm/embed/Embeddings.kt
+Как вопрос переписывается с учётом предыдущего диалога?	core/engine/src/main/kotlin/dev/tribeknows/engine/ChatService.kt
+Где изменённые в IDE файлы пересылаются ядру пачками?	plugin/src/main/kotlin/dev/tribeknows/plugin/core/FileChangeForwarder.kt
+How are citation numbers in the answer turned into clickable links?	plugin/src/main/kotlin/dev/tribeknows/plugin/ui/MarkdownRenderer.kt
+Where does the MCP stdio proxy add the working directory to tool calls?	core/server/src/main/kotlin/dev/tribeknows/server/McpStdioProxy.kt
+Как плагин открывает файл источника на нужной строке или странице?	plugin/src/main/kotlin/dev/tribeknows/plugin/ui/SourceOpener.kt
+Где описаны миграции схемы SQLite?	core/engine/src/main/kotlin/dev/tribeknows/engine/db/Db.kt
+Как папка .tribe исключается из git без изменения .gitignore?	core/engine/src/main/kotlin/dev/tribeknows/engine/registry/GitExclude.kt
+Как к вопросу добавляется метод под курсором в редакторе?	plugin/src/main/kotlin/dev/tribeknows/plugin/core/IdeContexts.kt
+Где заданы пороги отказа для моделей e5?	core/engine/src/main/kotlin/dev/tribeknows/engine/ChatService.kt
+Как фрагменты кода пишутся в индекс пачками за одну фиксацию?	core/engine/src/main/kotlin/dev/tribeknows/engine/index/ScopeIndex.kt

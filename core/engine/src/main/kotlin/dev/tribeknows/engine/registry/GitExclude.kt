@@ -27,6 +27,23 @@ object GitExclude {
         )
     }
 
+    /** Убирает исключение, добавленное [ensureExcluded], вместе с комментарием TribeKnows над ним. */
+    fun remove(serviceRoot: Path, pattern: String) {
+        val gitDir = findGitDir(serviceRoot) ?: return
+        val relative = gitDir.parent.relativize(serviceRoot).toString().replace('\\', '/')
+        val line = if (relative.isEmpty()) "/$pattern" else "/$relative/$pattern"
+        val exclude = gitDir.resolve("info").resolve("exclude")
+        if (!Files.isRegularFile(exclude)) return
+        val lines = Files.readAllLines(exclude)
+        val out = ArrayList<String>()
+        for ((i, l) in lines.withIndex()) {
+            if (l.trim() == line) continue
+            if (l.startsWith("# TribeKnows") && lines.getOrNull(i + 1)?.trim() == line) continue
+            out += l
+        }
+        if (out.size != lines.size) Files.write(exclude, out)
+    }
+
     /** Каталог `.git` (обычный репозиторий). Рабочие деревья с файлом `.git` пропускаются. */
     private fun findGitDir(start: Path): Path? {
         var dir: Path? = start

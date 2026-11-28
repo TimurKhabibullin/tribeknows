@@ -33,6 +33,9 @@ class CodeFilesTest {
         root.resolve("build/classes").createDirectories()
         root.resolve("build/classes/Junk.java").writeText("class Junk {}")
         root.resolve("app.log").writeText("log")
+        // В git каталог из .gitignore не попадает, поэтому создаётся здесь
+        root.resolve("local-notes").createDirectories()
+        root.resolve("local-notes/draft.md").writeText("черновик")
         root.resolve("src/main/java/com/example/orders/Blob.java").writeBytes(byteArrayOf(0, 1, 2, 3))
         root.resolve("src/main/resources/payments-secret.yml").writeText("key: 1")
         root.resolve("src/main/java/com/example/orders/config/SecretsConfig.java").writeText("class SecretsConfig {}")

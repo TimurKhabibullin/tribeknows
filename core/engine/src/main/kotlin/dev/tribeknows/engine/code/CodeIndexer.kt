@@ -106,8 +106,9 @@ class CodeIndexer(
             val service = registry.service(serviceId) ?: throw IllegalStateException("Сервис удалён")
             val root = Path.of(service.rootPath)
             if (!Files.isDirectory(root)) throw IllegalStateException("Папка сервиса не найдена: ${service.rootPath}")
-            val provider = embeddings.current()
             val scope = Scope.service(serviceId)
+            if (embeddings.isCloud && registry.isLocalOnly(scope)) throw IllegalStateException("Для проекта включён режим «только локальные модели», а эмбеддинги считает облачный провайдер. Выберите встроенную модель или Ollama в настройках")
+            val provider = embeddings.current()
             val index = indexes.index(scope)
             val indexModel = index.meta.embeddingModel
             if (indexModel != null && indexModel != provider.modelId) {
@@ -175,7 +176,7 @@ class CodeIndexer(
                             lineEnd = c.lineEnd,
                             ordinal = c.ordinal,
                             text = c.text,
-                            searchText = prefix + "\n" + c.text,
+                            searchText = prefix + (c.context?.let { "\n$it" } ?: "") + "\n" + c.text,
                             vector = EMPTY,
                             symbol = c.symbol,
                             symbolKind = c.kind.name,

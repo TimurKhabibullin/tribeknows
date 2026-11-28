@@ -2,6 +2,9 @@ package dev.tribeknows.server
 
 import dev.tribeknows.engine.Engine
 import dev.tribeknows.protocol.AddSourcesRequest
+import dev.tribeknows.protocol.AnalyzeRequest
+import dev.tribeknows.protocol.ProjectSettingsRequest
+import dev.tribeknows.protocol.ServiceSettingsRequest
 import dev.tribeknows.protocol.CodePaths
 import dev.tribeknows.protocol.CoreEvent
 import dev.tribeknows.protocol.FilesChangedRequest
@@ -27,6 +30,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receive
+import io.ktor.server.request.receiveNullable
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytesWriter
@@ -35,6 +39,7 @@ import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
+import io.ktor.server.routing.put
 import io.ktor.utils.io.writeStringUtf8
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -147,6 +152,38 @@ fun Route.knowledgeRoutes(engine: Engine) {
         val requested = call.receive<RebuildRequest>().scopes
         val scopes = requested.ifEmpty { engine.indexInfo().filter { it.needsRebuild }.map { it.scope } }
         call.respond(withContext(Dispatchers.IO) { engine.rebuild(scopes) })
+    }
+
+    // ---------- Анализ сервиса и заметки ----------
+    get("${KnowledgePaths.SERVICES}/{id}/facts") {
+        call.respond(withContext(Dispatchers.IO) { engine.analyzer.facts(call.parameters["id"]!!) })
+    }
+    post("${KnowledgePaths.SERVICES}/{id}/analyze/estimate") {
+        val r = call.receiveNullable<AnalyzeRequest>() ?: AnalyzeRequest()
+        call.respond(withContext(Dispatchers.IO) { engine.analyzer.estimate(call.parameters["id"]!!, r.notes) })
+    }
+    post("${KnowledgePaths.SERVICES}/{id}/analyze") {
+        val r = call.receiveNullable<AnalyzeRequest>() ?: AnalyzeRequest()
+        call.respond(withContext(Dispatchers.IO) { engine.analyzer.start(call.parameters["id"]!!, r.notes) })
+    }
+    get("${KnowledgePaths.SERVICES}/{id}/notes") {
+        call.respond(withContext(Dispatchers.IO) { engine.analyzer.notes(call.parameters["id"]!!) })
+    }
+    post("${KnowledgePaths.SERVICES}/{id}/notes/{name}/accept") {
+        val note = withContext(Dispatchers.IO) { engine.analyzer.accept(call.parameters["id"]!!, call.parameters["name"]!!) }
+        if (note == null) call.notFound("Предложенная версия заметки") else call.respond(note)
+    }
+    post("${KnowledgePaths.SERVICES}/{id}/notes/{name}/reject") {
+        withContext(Dispatchers.IO) { engine.analyzer.reject(call.parameters["id"]!!, call.parameters["name"]!!) }
+        call.respond(HttpStatusCode.NoContent)
+    }
+    put("${KnowledgePaths.SERVICES}/{id}/settings") {
+        val r = call.receive<ServiceSettingsRequest>()
+        call.respond(withContext(Dispatchers.IO) { engine.registry.setKeepNotesInGit(call.parameters["id"]!!, r.keepNotesInGit) })
+    }
+    put("${KnowledgePaths.PROJECTS}/{id}/settings") {
+        val r = call.receive<ProjectSettingsRequest>()
+        call.respond(withContext(Dispatchers.IO) { engine.registry.setLocalOnly(call.parameters["id"]!!, r.localOnly) })
     }
 
     // ---------- Код ----------

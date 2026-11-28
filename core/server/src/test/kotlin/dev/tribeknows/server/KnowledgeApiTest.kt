@@ -7,6 +7,12 @@ import dev.tribeknows.llm.LlmGateway
 import dev.tribeknows.llm.LlmRequest
 import dev.tribeknows.llm.embed.EmbeddingProvider
 import dev.tribeknows.protocol.AddSourcesRequest
+import dev.tribeknows.protocol.AnalysisEstimate
+import dev.tribeknows.protocol.AnalysisPaths
+import dev.tribeknows.protocol.CodeIndexInfo
+import dev.tribeknows.protocol.CodePaths
+import dev.tribeknows.protocol.ServiceFacts
+import kotlin.io.path.copyToRecursively
 import dev.tribeknows.protocol.AddSourcesResponse
 import dev.tribeknows.protocol.ChatEvent
 import dev.tribeknows.protocol.CoreDescriptor
@@ -170,7 +176,7 @@ class KnowledgeApiTest {
         assertTrue("tribeknows" in init, init)
         val tools = TribeJson.parseToJsonElement(mcp("""{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""")).jsonObject["result"]!!.jsonObject["tools"]!!.jsonArray
         assertEquals(
-            setOf("list_projects", "list_services", "search_knowledge", "ask", "add_document", "ingestion_status"),
+            setOf("list_projects", "list_services", "search_knowledge", "ask", "add_document", "ingestion_status", "get_guidelines", "get_service_context", "reindex"),
             tools.map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet(),
         )
         val search = mcp("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_knowledge","arguments":{"query":"SEV-1"}}}""")
@@ -180,6 +186,41 @@ class KnowledgeApiTest {
         assertTrue("\"isError\":true" in unknown && "не найден" in unknown, unknown)
 
         assertEquals(401, http.send(HttpRequest.newBuilder(URI("http://127.0.0.1:${d.port}${KnowledgePaths.MCP}")).POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString()).statusCode())
+    }
+
+    @OptIn(kotlin.io.path.ExperimentalPathApi::class)
+    @Test
+    fun `code index, analysis estimate and service context`() {
+        val root = Files.createTempDirectory("tribe-api-code").toRealPath().resolve("shop-orders")
+        Path.of(System.getProperty("tribe.testdata"), "code", "shop-orders").copyToRecursively(root, followLinks = false, overwrite = false)
+        val project = TribeJson.decodeFromString(Project.serializer(), post(KnowledgePaths.PROJECTS, """{"name":"Shop"}""").body())
+        val service = TribeJson.decodeFromString(
+            Service.serializer(),
+            post(KnowledgePaths.SERVICES, """{"projectId":"${project.id}","name":"orders","rootPath":"$root","writeServiceYaml":false}""").body(),
+        )
+        awaitReady()
+        val info = TribeJson.decodeFromString(CodeIndexInfo.serializer(), get(CodePaths.code(service.id)).body())
+        assertTrue(info.files >= 20, info.toString())
+
+        val changed = post(CodePaths.FILES_CHANGED, """{"paths":["$root/src/main/java/com/example/orders/OrdersApplication.java"]}""")
+        assertEquals(200, changed.statusCode(), changed.body())
+
+        val estimate = TribeJson.decodeFromString(AnalysisEstimate.serializer(), post(AnalysisPaths.estimate(service.id), "{}").body())
+        assertTrue(estimate.blockedReason!!.contains("Модель анализа не выбрана"), estimate.toString())
+        assertEquals(409, post(AnalysisPaths.analyze(service.id), "{}").statusCode(), "без модели анализ не запускается")
+
+        val facts = TribeJson.decodeFromString(ServiceFacts.serializer(), get(AnalysisPaths.facts(service.id)).body())
+        assertEquals("3.5.4", facts.springBootVersion)
+
+        val context = mcp("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_service_context","arguments":{"service":"orders"}}}""")
+        assertTrue("POST /api/v1/orders/{id}/pay" in context && "Заметок нет" in context, context)
+        val guidelines = mcp("""{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_guidelines","arguments":{"cwd":"$root/src"}}}""")
+        assertTrue("пока нет заметок" in guidelines, guidelines)
+        val search = mcp("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search_knowledge","arguments":{"query":"OrderNotFoundException","cwd":"$root"}}}""")
+        assertTrue("OrderNotFoundException.java" in search, search)
+
+        val settings = http.send(req(AnalysisPaths.projectSettings(project.id)).PUT(HttpRequest.BodyPublishers.ofString("""{"localOnly":true}""")).build(), HttpResponse.BodyHandlers.ofString())
+        assertTrue(TribeJson.decodeFromString(Project.serializer(), settings.body()).localOnly)
     }
 
     @Test

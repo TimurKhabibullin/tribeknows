@@ -158,6 +158,8 @@ class LangChain4jGateway(
                 .timeout(requestTimeout)
                 .apply { s.temperature?.let { temperature(it) } }
                 .apply { s.maxOutputTokens?.let { numPredict(it) } }
+                // Без num_ctx Ollama обрезает запрос до своего умолчания (несколько тысяч токенов) без ошибки
+                .numCtx(s.contextTokens ?: DEFAULT_OLLAMA_CONTEXT)
                 .build()
         }
     }
@@ -176,6 +178,7 @@ class LangChain4jGateway(
     }
 
     companion object {
+        const val DEFAULT_OLLAMA_CONTEXT = 8192
         const val DEFAULT_OLLAMA_URL = "http://localhost:11434"
         const val DEFAULT_MAX_OUTPUT_TOKENS = 4096
 

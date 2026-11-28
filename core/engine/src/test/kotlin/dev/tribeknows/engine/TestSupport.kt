@@ -58,15 +58,19 @@ class ScriptedGateway(var answer: String = "Ответ") : LlmGateway {
     override suspend fun test(model: ModelSettings, apiKey: String?) = ProviderTestResponse(true, "ok")
 }
 
+/** Ядро с моделью-заглушкой анализа. */
+fun AnalysisFixture(gateway: LlmGateway) = EngineFixture(llm = gateway)
+
 class EngineFixture(
     val home: Path = Files.createTempDirectory("tribe-engine"),
     val gateway: ScriptedGateway = ScriptedGateway(),
+    llm: LlmGateway = gateway,
     val embeddings: MutableMap<String, FakeEmbeddings> = mutableMapOf(),
     autoIndexCode: Boolean = true,
 ) : AutoCloseable {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val engine = Engine(
-        TribePaths(home), gateway, SecretStore { null }, scope,
+        TribePaths(home), llm, SecretStore { null }, scope,
         embeddingFactory = { settings, _ -> embeddings.getOrPut(settings.id) { FakeEmbeddings(settings.id) } },
         autoIndexCode = autoIndexCode,
     )

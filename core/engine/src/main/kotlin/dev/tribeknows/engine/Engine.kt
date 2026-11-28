@@ -1,5 +1,6 @@
 package dev.tribeknows.engine
 
+import dev.tribeknows.engine.analysis.ServiceAnalyzer
 import dev.tribeknows.engine.code.CodeIndexer
 import dev.tribeknows.engine.code.FileStateStore
 import dev.tribeknows.engine.db.Db
@@ -43,7 +44,8 @@ class Engine(
     val fileStates = FileStateStore(db)
     val code = CodeIndexer(registry, fileStates, indexes, embeddings, events, sources, ingestion)
     val search = SearchService(registry, indexes, embeddings)
-    val chat = ChatService(settings, secrets, gateway, search, history)
+    val chat = ChatService(settings, secrets, gateway, search, history, localOnly = ::isLocalOnly)
+    val analyzer = ServiceAnalyzer(registry, settings, secrets, gateway, history, code, events, sources, ingestion)
 
     init {
         paths.ensureDirs()
@@ -53,6 +55,12 @@ class Engine(
             // Сверка с диском: правки, сделанные пока ядро не работало, доиндексируются
             registry.services().forEach { code.sync(it.id) }
         }
+    }
+
+    /** Режим «только локальные модели» для проекта или проекта сервиса (FR-9.5). */
+    fun isLocalOnly(projectId: String?, serviceId: String?): Boolean {
+        val project = projectId?.let { registry.project(it) } ?: serviceId?.let { registry.projectOf(it) }
+        return project?.localOnly == true
     }
 
     /** Пересборка индексов новой моделью эмбеддингов (FR-4.4): документы и код. */

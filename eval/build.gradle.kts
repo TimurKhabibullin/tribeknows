@@ -29,3 +29,19 @@ tasks.register<JavaExec>("codeBench") {
     jvmArgs("-Xmx3g")
     workingDir = rootProject.projectDir
 }
+
+// Анализ сервиса на настоящей модели: ./gradlew :eval:analyzeBench --args="<папка> ollama:gemma3:4b [папка для заметок]"
+tasks.register<JavaExec>("analyzeBench") {
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dev.tribeknows.eval.AnalyzeBenchKt")
+    jvmArgs("-Xmx3g")
+    workingDir = rootProject.projectDir
+}
+
+// Поиск по коду: ./gradlew :eval:codeEval --args="<папка> <файл вопросов>"
+tasks.register<JavaExec>("codeEval") {
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dev.tribeknows.eval.CodeEvalKt")
+    jvmArgs("-Xmx3g")
+    workingDir = rootProject.projectDir
+}

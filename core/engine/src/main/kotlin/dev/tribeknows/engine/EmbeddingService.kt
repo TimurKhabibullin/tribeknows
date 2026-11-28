@@ -28,6 +28,10 @@ class EmbeddingService(
     /** Идентификатор модели из настроек — без создания самой модели. */
     val modelId: String get() = settings.get().embeddings.id
 
+    /** Эмбеддинги считает облачный провайдер: текст документов и кода уходит наружу (FR-9.5). */
+    val isCloud: Boolean
+        get() = settings.get().embeddings.provider.let { it == dev.tribeknows.protocol.EmbeddingProviderKind.OPENAI || it == dev.tribeknows.protocol.EmbeddingProviderKind.GEMINI }
+
     @Synchronized
     fun current(): EmbeddingProvider {
         val wanted = settings.get().embeddings

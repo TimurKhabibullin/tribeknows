@@ -34,12 +34,18 @@ class ChatService(
     private val history: HistoryStore? = null,
     /** Порог косинусной близости, ниже которого найденное считается нерелевантным. */
     private val relevanceThreshold: (String) -> Double = ::defaultThreshold,
+    /** Запрещены ли облачные модели для проекта или сервиса запроса (FR-9.5). */
+    private val localOnly: (projectId: String?, serviceId: String?) -> Boolean = { _, _ -> false },
 ) {
     /** Ошибки не бросаются наружу, а приходят последним событием [ChatEvent.Error]. */
     fun chat(request: ChatRequest): Flow<ChatEvent> = flow {
         val model = settings.get().forRole(request.role)
         if (model == null) {
             emit(ChatEvent.Error("Модель не выбрана. Откройте Settings → Tools → TribeKnows и укажите провайдера и модель."))
+            return@flow
+        }
+        if (!model.provider.isLocal && localOnly(request.projectId, request.serviceId)) {
+            emit(ChatEvent.Error("Для проекта включён режим «только локальные модели», а выбрана облачная модель (${model.provider.name.lowercase()}). Выберите локальную модель или отключите режим."))
             return@flow
         }
         val question = request.messages.lastOrNull { it.role == ChatRole.USER }?.text?.trim()
@@ -67,7 +73,11 @@ class ChatService(
 
     private suspend fun FlowCollector<ChatEvent>.plain(request: ChatRequest, model: ModelSettings, chatId: String?) {
         val answer = StringBuilder()
-        stream(LlmRequest(model, key(model), trimHistory(request.messages), Prompts.PLAIN_SYSTEM), answer, request, model)
+        val messages = trimHistory(request.messages).let { list ->
+            val ide = Prompts.ideBlock(request.ide, Prompts.isRussian(list.last().text))
+            if (ide.isEmpty()) list else list.dropLast(1) + ChatMessage(ChatRole.USER, ide + list.last().text)
+        }
+        stream(LlmRequest(model, key(model), messages, Prompts.PLAIN_SYSTEM), answer, request, model)
         chatId?.let { history?.append(it, ChatRole.ASSISTANT, answer.toString()) }
     }
 
@@ -75,9 +85,15 @@ class ChatService(
         val search = this@ChatService.search ?: throw IllegalStateException("Поиск недоступен")
         val scopes = search.scopesFor(request.projectId, request.serviceId)
         val standalone = standaloneQuestion(request, model, question)
-        val result = search.search(standalone, scopes, limit = FRAGMENTS)
+        val ide = request.ide
+        val selection = ide?.selection?.takeIf { it.isNotBlank() }
+        // Выделенный код и символ под курсором уточняют поиск: «что делает этот метод?» сам по себе ни о чём
+        val query = listOfNotNull(standalone, ide?.symbol, selection?.take(400)).joinToString("\n")
+        val result = search.search(query, scopes, limit = FRAGMENTS)
         val threshold = relevanceThreshold(settings.get().embeddings.id)
-        val relevant = relevantHits(result, threshold)
+        // Выделение — первый фрагмент: модель видит, о чём спрашивают, и может на него сослаться
+        val selected = if (ide != null && selection != null) listOf(selectionHit(ide, selection, scopes.firstOrNull()?.scope)) else emptyList()
+        val relevant = selected + relevantHits(result, threshold).filter { h -> selected.none { overlaps(it, h) } }
 
         if (relevant.isEmpty()) {
             // Отказ до вызова модели: ничего похожего не найдено (FR-6.2)
@@ -136,6 +152,30 @@ class ChatService(
         return rewrite?.takeIf { it.isNotBlank() && it.length < 500 } ?: question
     }
 
+    private fun selectionHit(ide: dev.tribeknows.protocol.IdeContext, selection: String, scope: dev.tribeknows.protocol.Scope?) = SearchHit(
+        chunkId = "ide",
+        scope = scope ?: dev.tribeknows.protocol.Scope.project(""),
+        link = dev.tribeknows.protocol.SourceLink(
+            kind = dev.tribeknows.protocol.SourceKind.CODE,
+            sourceId = "ide",
+            path = ide.filePath,
+            title = ide.displayPath,
+            lineStart = ide.selectionStartLine,
+            lineEnd = ide.selectionEndLine,
+            symbol = ide.symbol,
+        ),
+        text = selection.take(MAX_SELECTION_CHARS),
+        score = 1.0,
+    )
+
+    /** Найденный фрагмент того же файла, что и выделение, и пересекающийся с ним, — дубль. */
+    private fun overlaps(a: SearchHit, b: SearchHit): Boolean {
+        if (a.link.path != b.link.path) return false
+        val (s1, e1) = (a.link.lineStart ?: return false) to (a.link.lineEnd ?: a.link.lineStart!!)
+        val (s2, e2) = (b.link.lineStart ?: return false) to (b.link.lineEnd ?: b.link.lineStart!!)
+        return s1 <= e2 && s2 <= e1
+    }
+
     private fun fitBudget(hits: List<SearchHit>): List<SearchHit> {
         var used = 0
         return hits.takeWhile { h ->
@@ -156,6 +196,7 @@ class ChatService(
         const val FRAGMENTS = 6
         const val MAX_CONTEXT_CHARS = 14_000
         const val MAX_HISTORY = 8
+        const val MAX_SELECTION_CHARS = 6_000
         const val MIN_TERM_COVERAGE = 0.5
         private val CITATION = Regex("""\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)]""")
 

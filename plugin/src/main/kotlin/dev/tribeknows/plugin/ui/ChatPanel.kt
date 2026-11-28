@@ -25,6 +25,8 @@ import dev.tribeknows.plugin.core.TribeCoreService
 import dev.tribeknows.protocol.ChatEvent
 import dev.tribeknows.protocol.ChatMessage
 import dev.tribeknows.protocol.ChatRequest
+import dev.tribeknows.protocol.IdeContext
+import dev.tribeknows.plugin.core.IdeContexts
 import dev.tribeknows.protocol.ChatRole
 import dev.tribeknows.protocol.Citation
 import dev.tribeknows.protocol.CoreEvent
@@ -71,6 +73,10 @@ class ChatPanel(
     private val stopButton = JButton(TribeBundle.message("chat.stop")).apply { isEnabled = false }
     private val newChatButton = JButton(AllIcons.General.Add).apply { toolTipText = "Новый диалог" }
     private val historyButton = JButton(AllIcons.Vcs.History).apply { toolTipText = "История диалогов" }
+    /** Контекст из редактора в запросе (FR-6.4). */
+    private val contextBox = com.intellij.ui.components.JBCheckBox("Открытый файл", true).apply {
+        toolTipText = "Добавлять к вопросу открытый файл, выделенный код и метод под курсором"
+    }
 
     private val history = mutableListOf<ChatMessage>()
     private var chatId: String? = null
@@ -96,7 +102,10 @@ class ChatPanel(
         }
         val bottom = JPanel(BorderLayout()).apply {
             border = JBUI.Borders.customLineTop(JBColor.border())
-            add(statusLabel.apply { border = JBUI.Borders.empty(2, 8) }, BorderLayout.NORTH)
+            add(JPanel(BorderLayout()).apply {
+                add(statusLabel.apply { border = JBUI.Borders.empty(2, 8) }, BorderLayout.CENTER)
+                add(contextBox.apply { border = JBUI.Borders.empty(0, 4) }, BorderLayout.EAST)
+            }.shrinkable(), BorderLayout.NORTH)
             add(JBScrollPane(input), BorderLayout.CENTER)
             add(buttons, BorderLayout.EAST)
         }
@@ -123,6 +132,7 @@ class ChatPanel(
             }
         })
 
+        ChatLauncher.register(project, this)
         showHint()
         reloadScopes()
         scope.launch {
@@ -191,19 +201,28 @@ class ChatPanel(
         val question = input.text.trim()
         if (question.isEmpty() || running != null) return
         input.text = ""
+        ask(question, if (contextBox.isSelected) IdeContexts.current(project) else null)
+    }
+
+    /** Вопрос из поля ввода или из действия в редакторе. */
+    fun ask(question: String, ide: IdeContext?) {
+        if (running != null) {
+            notifyInfo(project, "TribeKnows", "Дождитесь окончания текущего ответа")
+            return
+        }
         if (history.isEmpty()) messagesPanel.removeAll()
         history += ChatMessage(ChatRole.USER, question)
-        addMessage(ChatRole.USER).setMarkdown(question, emptyList())
+        val shown = question + (ide?.let { c ->
+            val lines = c.selectionStartLine?.let { a -> ", строки $a–${c.selectionEndLine ?: a}" }.orEmpty()
+            "\n\n_Контекст: `${c.displayPath}`${c.symbol?.let { " › $it" }.orEmpty()}${lines}_"
+        }.orEmpty())
+        addMessage(ChatRole.USER).setMarkdown(shown, emptyList())
         val answerView = addMessage(ChatRole.ASSISTANT)
         setBusy(true)
 
         val item = selectedScope()
-        val request = ChatRequest(
-            messages = history.toList(),
-            projectId = item.projectId,
-            serviceId = item.scope?.takeIf { it.kind == ScopeKind.SERVICE }?.id,
-            chatId = chatId,
-        )
+        // Пользователь не выбирал область сам — берётся сервис открытого файла (FR-1.4)
+        val manual = PropertiesComponent.getInstance(project).getValue(scopeKey()) != null
         val answer = StringBuilder()
         statusLabel.text = if (item.scope != null) "Поиск по базе знаний…" else "Ожидание ответа модели…"
         running = scope.launch {
@@ -214,6 +233,27 @@ class ChatPanel(
             try {
                 val service = TribeCoreService.getInstance()
                 val client = service.client()
+                var target = item
+                if (!manual && ide != null) {
+                    val resolved = runCatching { runInterruptible(Dispatchers.IO) { client.resolveService(ide.filePath) } }.getOrNull()
+                    if (resolved != null && item.scope?.id != resolved.id) {
+                        withContext(Dispatchers.EDT) {
+                            val found = (0 until scopeBox.itemCount).map { scopeBox.getItemAt(it) }.firstOrNull { it.scope?.id == resolved.id }
+                            if (found != null) {
+                                loadingScopes = true
+                                try { scopeBox.selectedItem = found } finally { loadingScopes = false }
+                                target = found
+                            }
+                        }
+                    }
+                }
+                val request = ChatRequest(
+                    messages = history.toList(),
+                    projectId = target.projectId,
+                    serviceId = target.scope?.takeIf { it.kind == ScopeKind.SERVICE }?.id,
+                    chatId = chatId,
+                    ide = ide,
+                )
                 try {
                     runInterruptible(Dispatchers.IO) {
                         client.chat(request) { event ->
@@ -321,6 +361,7 @@ class ChatPanel(
 
     override fun dispose() {
         running?.cancel()
+        ChatLauncher.unregister(project, this)
     }
 
     /** Одно сообщение: заголовок и HTML-текст. Пока идёт ответ, перерисовка не чаще раза в 100 мс. */

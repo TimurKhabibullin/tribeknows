@@ -177,6 +177,7 @@ class TribeConfigurable : BoundConfigurable("TribeKnows") {
             baseUrl = baseUrlField.text.trim().takeIf { it.isNotEmpty() },
             temperature = loaded.chat?.temperature,
             maxOutputTokens = loaded.chat?.maxOutputTokens,
+            contextTokens = loaded.chat?.contextTokens,
         )
     }
 

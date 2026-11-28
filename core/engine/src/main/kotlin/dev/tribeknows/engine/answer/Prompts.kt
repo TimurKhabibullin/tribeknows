@@ -1,5 +1,6 @@
 package dev.tribeknows.engine.answer
 
+import dev.tribeknows.protocol.IdeContext
 import dev.tribeknows.protocol.SearchHit
 
 /** Тексты запросов к модели. Язык ответа — язык вопроса (FR-6.7). */
@@ -49,6 +50,24 @@ object Prompts {
             if (ru) "Ответь на вопрос по фрагментам выше: $question\nПосле каждого утверждения поставь номер фрагмента, из которого оно взято, например [2]."
             else "Answer the question using the fragments above: $question\nAfter each statement put the number of the fragment it comes from, for example [2].",
         )
+    }
+
+    /** Контекст редактора для обычного диалога без базы знаний. */
+    fun ideBlock(ide: IdeContext?, ru: Boolean): String {
+        if (ide == null) return ""
+        return buildString {
+            append(if (ru) "Контекст из IDE: файл `" else "IDE context: file `").append(ide.displayPath).append('`')
+            ide.symbol?.let { append(if (ru) ", символ " else ", symbol ").append(it) }
+            ide.caretLine?.let { append(if (ru) ", строка " else ", line ").append(it) }
+            appendLine()
+            ide.selection?.takeIf { it.isNotBlank() }?.let {
+                appendLine(if (ru) "Выделенный код:" else "Selected code:")
+                append("```").appendLine(ide.language?.lowercase().orEmpty())
+                appendLine(it.trimEnd())
+                appendLine("```")
+            }
+            appendLine()
+        }
     }
 
     fun rewriteSystem(): String =

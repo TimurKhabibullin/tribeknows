@@ -96,12 +96,15 @@ class SearchService(
             }
         }
 
-        val ranked = candidates.values.sortedByDescending { it.score }.take(limit * 2)
+        val ranked = candidates.values.sortedByDescending { it.score }.take(limit * 4)
         // Соседние фрагменты одного источника склеиваются: модель получает связный текст
         val used = HashSet<String>()
         val hits = ArrayList<SearchHit>()
+        val perSource = HashMap<String, Int>()
         for (cand in ranked) {
             if (cand.chunk.chunkId in used) continue
+            // Не больше двух мест на один файл: иначе длинный документ вытесняет остальные источники
+            if ((perSource[cand.chunk.sourceId] ?: 0) >= MAX_PER_SOURCE) continue
             // Склеиваются только фрагменты одной страницы, иначе ссылка указала бы не ту страницу
             // Код склеивается только в пределах одного символа: соседний метод — уже другая ссылка
             val run = ranked.filter {
@@ -110,6 +113,7 @@ class SearchService(
             }
             val group = (listOf(cand) + run).sortedBy { it.chunk.ordinal }
             group.forEach { used += it.chunk.chunkId }
+            perSource.merge(cand.chunk.sourceId, 1, Int::plus)
             val first = group.first().chunk
             val last = group.last().chunk
             hits += SearchHit(
@@ -166,6 +170,7 @@ class SearchService(
     companion object {
         const val RRF_K = 60
         const val CANDIDATES = 30
+        const val MAX_PER_SOURCE = 2
         const val PROJECT_WEIGHT = 0.9
         /** Подобран на стенде eval: лучший компромисс для e5-small и e5-base (docs/adr/0007). */
         const val TEXT_WEIGHT = 0.5

@@ -183,7 +183,9 @@ class Db(path: Path) : AutoCloseable {
                 embedding_model TEXT,
                 indexed_at INTEGER NOT NULL,
                 PRIMARY KEY (service_id, path)
-            )
+            );
+            ALTER TABLE service ADD COLUMN keep_notes_in_git INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE project ADD COLUMN local_only INTEGER NOT NULL DEFAULT 0
             """.trimIndent(),
         )
     }

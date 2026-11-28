@@ -66,6 +66,11 @@ data class ModelSettings(
     val baseUrl: String? = null,
     val temperature: Double? = null,
     val maxOutputTokens: Int? = null,
+    /**
+     * Размер контекста модели в токенах. Для Ollama передаётся как `num_ctx`: без него Ollama
+     * молча обрезает длинный запрос до своего умолчания. По нему же анализ сервиса делит работу на части.
+     */
+    val contextTokens: Int? = null,
 )
 
 /** Провайдер эмбеддингов (FR-9.3). LOCAL — встроенная модель ONNX, скачивается при первом запуске. */
@@ -135,6 +140,24 @@ data class ChatRequest(
     val serviceId: String? = null,
     /** Диалог в истории, к которому относится запрос. Без него создаётся новый. */
     val chatId: String? = null,
+    /** Контекст из редактора (FR-6.4): файл, выделение, символ под курсором. */
+    val ide: IdeContext? = null,
+)
+
+/** Что открыто в редакторе в момент вопроса. */
+@Serializable
+data class IdeContext(
+    val filePath: String,
+    /** Путь для показа: от корня проекта IDE. */
+    val displayPath: String = filePath,
+    val language: String? = null,
+    /** Выделенный текст; без выделения — `null`. */
+    val selection: String? = null,
+    val selectionStartLine: Int? = null,
+    val selectionEndLine: Int? = null,
+    /** Класс и метод под курсором: `OrderService.pay`. */
+    val symbol: String? = null,
+    val caretLine: Int? = null,
 )
 
 @Serializable
