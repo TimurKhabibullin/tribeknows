@@ -28,6 +28,7 @@ class NoteFilesTest {
             - Ошибки отдаются как ProblemDetail (`src/main/java/com/example/orders/error/ProblemHandler.java`).
             - Сервис в другом каталоге: `src/main/java/com/example/orders/core/OrderService.java`, `src/main/java/com/example/Ghost.java`.
             - Контроллер (src/main/java/com/example/orders/api/OrderController) без расширения.
+            - Настройки сервера (src/main/resources/application.yml) в скобках.
             - Настройки в [application.yml](src/main/resources/application.yml) и `src/main/java/Missing.java`.
             - Сервис использует `OrderService` и Lombok.
             ```java
@@ -46,7 +47,8 @@ class NoteFilesTest {
         assertTrue(r.text.contains("`src/main/java/Fake.java` в блоке кода"))
         assertTrue(r.text.contains("- Сервис в другом каталоге: [`OrderService.java`](../src/main/java/com/example/orders/service/OrderService.java).\n"), "неверный каталог исправлен, висящая запятая убрана: " + r.text)
         assertTrue(r.text.contains("Контроллер [`OrderController.java`](../src/main/java/com/example/orders/api/OrderController.java) без расширения."), r.text)
-        assertEquals(5, r.validRefs)
+        assertTrue(r.text.contains("Настройки сервера ([`application.yml`](../src/main/resources/application.yml)) в скобках."), r.text)
+        assertEquals(6, r.validRefs)
         assertEquals(3, r.invalidRefs)
     }
 

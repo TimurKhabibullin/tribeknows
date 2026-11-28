@@ -83,6 +83,11 @@ fun Application.tribeModule(ctx: ApiContext) {
             call.respond(HttpStatusCode.BadRequest, ErrorResponse(cause.message ?: "Некорректный запрос"))
         }
         exception<Throwable> { call, cause ->
+            // Клиент закрыл соединение (IDE закрыта, поток событий оборван) — это не ошибка ядра
+            if (cause is kotlinx.coroutines.CancellationException || cause is io.ktor.util.cio.ChannelWriteException) {
+                log.debug("Клиент закрыл соединение: {}", cause.message)
+                return@exception
+            }
             log.error("Ошибка обработки запроса", cause)
             call.respond(HttpStatusCode.InternalServerError, ErrorResponse(cause.message ?: cause.javaClass.simpleName))
         }
