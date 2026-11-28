@@ -158,6 +158,8 @@ data class IdeContext(
     /** Класс и метод под курсором: `OrderService.pay`. */
     val symbol: String? = null,
     val caretLine: Int? = null,
+    /** Выделения не было: [selection] — весь файл или класс под курсором, взятые автоматически. */
+    val autoSelected: Boolean = false,
 )
 
 @Serializable

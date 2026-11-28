@@ -88,7 +88,8 @@ class ChatService(
         val ide = request.ide
         val selection = ide?.selection?.takeIf { it.isNotBlank() }
         // Выделенный код и символ под курсором уточняют поиск: «что делает этот метод?» сам по себе ни о чём
-        val query = listOfNotNull(standalone, ide?.symbol, selection?.take(400)).joinToString("\n")
+        // Целый файл, взятый автоматически, поиск размывает: ищем по вопросу и символу
+        val query = listOfNotNull(standalone, ide?.symbol, selection?.takeIf { ide?.autoSelected != true }?.take(400)).joinToString("\n")
         val result = search.search(query, scopes, limit = FRAGMENTS)
         val threshold = relevanceThreshold(settings.get().embeddings.id)
         // Выделение — первый фрагмент: модель видит, о чём спрашивают, и может на него сослаться
@@ -196,7 +197,7 @@ class ChatService(
         const val FRAGMENTS = 6
         const val MAX_CONTEXT_CHARS = 14_000
         const val MAX_HISTORY = 8
-        const val MAX_SELECTION_CHARS = 6_000
+        const val MAX_SELECTION_CHARS = 12_000
         const val MIN_TERM_COVERAGE = 0.5
         private val CITATION = Regex("""\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)]""")
 

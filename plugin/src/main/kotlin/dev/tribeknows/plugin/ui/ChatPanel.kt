@@ -239,7 +239,11 @@ class ChatPanel(
         if (history.isEmpty()) messagesPanel.removeAll()
         history += ChatMessage(ChatRole.USER, question)
         val shown = question + (ide?.let { c ->
-            val lines = c.selectionStartLine?.let { a -> ", строки $a–${c.selectionEndLine ?: a}" }.orEmpty()
+            val lines = when {
+                c.selection == null -> ""
+                c.autoSelected && c.selectionStartLine == 1 -> ", весь файл"
+                else -> c.selectionStartLine?.let { a -> ", строки $a–${c.selectionEndLine ?: a}" }.orEmpty()
+            }
             "\n\n_Контекст: `${c.displayPath}`${c.symbol?.let { " › $it" }.orEmpty()}${lines}_"
         }.orEmpty())
         addMessage(ChatRole.USER).setMarkdown(shown, emptyList())

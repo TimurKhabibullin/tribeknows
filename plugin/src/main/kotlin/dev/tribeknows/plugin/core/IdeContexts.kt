@@ -3,6 +3,7 @@ package dev.tribeknows.plugin.core
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.util.TextRange
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.guessProjectDir
@@ -18,7 +19,7 @@ import dev.tribeknows.protocol.IdeContext
  * Только API платформы: Java и Kotlin плагины не обязательны.
  */
 object IdeContexts {
-    private const val MAX_SELECTION = 6_000
+    private const val MAX_SELECTION = 12_000
 
     fun current(project: Project): IdeContext? {
         val editor = FileEditorManager.getInstance(project).selectedTextEditor ?: return null
@@ -31,20 +32,42 @@ object IdeContexts {
         if (!file.isInLocalFileSystem) return@compute null
         val base = project.guessProjectDir()
         val display = base?.let { VfsUtilCore.getRelativePath(file, it) } ?: file.path
-        val selection = editor.selectionModel.takeIf { it.hasSelection() }
-        val text = selection?.selectedText?.takeIf { it.isNotBlank() }
+        val selection = editor.selectionModel.takeIf { it.hasSelection() && !it.selectedText.isNullOrBlank() }
         val caret = editor.caretModel.offset
         val psi = PsiDocumentManager.getInstance(project).getPsiFile(document)
+        // Без выделения «посмотри код» должно работать: берём весь файл, если он небольшой, иначе класс или метод под курсором
+        val range: TextRange? = when {
+            selection != null -> TextRange(selection.selectionStart, selection.selectionEnd)
+            document.textLength in 1..MAX_SELECTION -> TextRange(0, document.textLength)
+            psi != null -> enclosing(psi, document, caret)
+            else -> null
+        }
+        val text = range?.let { document.getText(it) }?.takeIf { it.isNotBlank() }
         IdeContext(
             filePath = file.path,
             displayPath = display,
             language = psi?.language?.displayName ?: file.fileType.name,
             selection = text?.take(MAX_SELECTION),
-            selectionStartLine = selection?.let { document.getLineNumber(it.selectionStart) + 1 },
-            selectionEndLine = selection?.let { document.getLineNumber(maxOf(it.selectionStart, it.selectionEnd - 1)) + 1 },
-            symbol = psi?.let { symbolAt(it, document, if (selection != null) selection.selectionStart else caret) },
+            selectionStartLine = range?.let { document.getLineNumber(it.startOffset) + 1 },
+            selectionEndLine = range?.let { document.getLineNumber(maxOf(it.startOffset, it.endOffset - 1)) + 1 },
+            symbol = psi?.let { symbolAt(it, document, selection?.selectionStart ?: caret) },
             caretLine = document.getLineNumber(caret) + 1,
+            autoSelected = selection == null && text != null,
         )
+    }
+
+    /** Самый крупный именованный элемент под курсором, который ещё помещается в предел: класс, иначе метод. */
+    private fun enclosing(file: PsiFile, document: com.intellij.openapi.editor.Document, offset: Int): TextRange? {
+        var element: PsiElement? = file.findElementAt(offset.coerceAtMost(maxOf(0, document.textLength - 1)))
+        var best: TextRange? = null
+        while (element != null && element !is PsiFile) {
+            if (element is PsiNameIdentifierOwner) {
+                val r = element.textRange
+                if (r != null && r.length <= MAX_SELECTION) best = r
+            }
+            element = element.parent
+        }
+        return best
     }
 
     /**
