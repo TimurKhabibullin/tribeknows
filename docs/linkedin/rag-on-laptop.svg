@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1200" viewBox="0 0 1200 1200">
+  <rect width="1200" height="1200" fill="#0f172a"/>
+  <g font-family="Helvetica Neue, Helvetica, Arial, sans-serif" fill="#f8fafc">
+    <text x="100" y="120" font-size="30" fill="#94a3b8" letter-spacing="2">RAG ON A LAPTOP · MEASURED</text>
+    <text x="100" y="196" font-size="58" font-weight="700">10,000 chunks embedded</text>
+    <text x="100" y="266" font-size="58" font-weight="700">in under 4 minutes</text>
+    <text x="100" y="326" font-size="34" fill="#cbd5e1">No GPU. No Python. Just the JVM.</text>
+
+    <!-- stat tiles -->
+    <g>
+      <rect x="100" y="386" width="316" height="190" rx="14" fill="#1e293b"/>
+      <text x="128" y="466" font-size="54" font-weight="700">3 min 51 s</text>
+      <text x="128" y="512" font-size="23" fill="#cbd5e1">to embed 10,000 chunks</text>
+      <text x="128" y="544" font-size="21" fill="#94a3b8">43 chunks per second</text>
+
+      <rect x="442" y="386" width="316" height="190" rx="14" fill="#1e293b"/>
+      <text x="470" y="466" font-size="54" font-weight="700">4.7 ms</text>
+      <text x="470" y="512" font-size="23" fill="#cbd5e1">hybrid search, median</text>
+      <text x="470" y="544" font-size="21" fill="#94a3b8">vector + BM25, p95 9.1 ms</text>
+
+      <rect x="784" y="386" width="316" height="190" rx="14" fill="#1e293b"/>
+      <text x="812" y="466" font-size="54" font-weight="700">18 MB</text>
+      <text x="812" y="512" font-size="23" fill="#cbd5e1">index on disk</text>
+      <text x="812" y="544" font-size="21" fill="#94a3b8">built in 2.5 seconds</text>
+    </g>
+
+    <!-- bar chart -->
+    <text x="100" y="660" font-size="28" fill="#cbd5e1">Embedding speed by model, chunks per second</text>
+    <line x1="480" y1="690" x2="480" y2="930" stroke="#334155" stroke-width="2"/>
+    <g font-size="24">
+      <text x="462" y="728" text-anchor="end">all-MiniLM-L6-v2, int8</text>
+      <path d="M480 706 h496 a4 4 0 0 1 4 4 v20 a4 4 0 0 1 -4 4 h-496 z" fill="#60a5fa"/>
+      <text x="994" y="728" font-weight="700">274</text>
+
+      <text x="462" y="788" text-anchor="end">e5-small-v2, int8</text>
+      <path d="M480 766 h82 a4 4 0 0 1 4 4 v20 a4 4 0 0 1 -4 4 h-82 z" fill="#60a5fa"/>
+      <text x="580" y="788" font-weight="700">47</text>
+      <text x="626" y="788" font-size="21" fill="#94a3b8">← used for the run above</text>
+
+      <text x="462" y="848" text-anchor="end">bge-small-en-v1.5, int8</text>
+      <path d="M480 826 h71 a4 4 0 0 1 4 4 v20 a4 4 0 0 1 -4 4 h-71 z" fill="#60a5fa"/>
+      <text x="569" y="848" font-weight="700">41</text>
+
+      <text x="462" y="908" text-anchor="end">e5-small-v2, float32</text>
+      <path d="M480 886 h40 a4 4 0 0 1 4 4 v20 a4 4 0 0 1 -4 4 h-40 z" fill="#60a5fa"/>
+      <text x="538" y="908" font-weight="700">24</text>
+    </g>
+    <text x="100" y="976" font-size="21" fill="#94a3b8">Chunks of about 330 tokens. int8 = quantized model. All models produce 384-dimensional vectors.</text>
+
+    <!-- footer -->
+    <line x1="100" y1="1016" x2="1100" y2="1016" stroke="#334155" stroke-width="2"/>
+    <text x="100" y="1070" font-size="30" font-weight="700">MacBook Pro · M1 Pro · 16 GB · CPU only</text>
+    <text x="100" y="1114" font-size="22" fill="#94a3b8">Java 21 · LangChain4j 1.23 with ONNX Runtime · Apache Lucene 10.6</text>
+    <text x="100" y="1148" font-size="22" fill="#94a3b8">Data: 13 MB of JDK source code, 688 files</text>
+  </g>
+</svg>
