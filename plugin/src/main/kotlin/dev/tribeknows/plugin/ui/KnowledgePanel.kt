@@ -252,9 +252,11 @@ class KnowledgePanel(
 
     private fun reloadTree() {
         val selected = selectedScope()
+        val projectDir = project.guessProjectDir()?.path
         scope.coreThen(project, "TribeKnows: база знаний", { c ->
-            c.projects().map { p -> p to c.services(p.id).map { s -> s to runCatching { c.notes(s.id) }.getOrDefault(emptyList()) } }
-        }) { data ->
+            val own = if (selected == null && projectDir != null) runCatching { c.resolveService(projectDir) }.getOrNull() else null
+            own to c.projects().map { p -> p to c.services(p.id).map { s -> s to runCatching { c.notes(s.id) }.getOrDefault(emptyList()) } }
+        }) { (own, data) ->
             root.removeAllChildren()
             for ((p, services) in data) {
                 val node = DefaultMutableTreeNode(p)
@@ -268,7 +270,8 @@ class KnowledgePanel(
             treeModel.reload()
             // Раскрываются проекты, заметки сервисов остаются свёрнутыми
             for (i in 0 until root.childCount) tree.expandPath(TreePath(arrayOf(root, root.getChildAt(i))))
-            select(selected ?: data.firstOrNull()?.first?.let { Scope.project(it.id) })
+            // По умолчанию — сервис открытого проекта IDE
+            select(selected ?: own?.let { Scope.service(it.id) } ?: data.firstOrNull()?.first?.let { Scope.project(it.id) })
         }
     }
 

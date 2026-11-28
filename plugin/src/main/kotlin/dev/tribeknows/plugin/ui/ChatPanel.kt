@@ -150,20 +150,28 @@ class ChatPanel(
         PropertiesComponent.getInstance(project).setValue(scopeKey(), item.scope?.toString() ?: "none")
     }
 
-    /** Область по умолчанию: сохранённая, иначе сервис открытого файла или проекта IDE (FR-1.4), иначе без базы. */
+    /** Сервис открытого проекта IDE в реестре; `null` — проект ещё не добавлен в базу знаний. */
+    private var projectService: dev.tribeknows.protocol.Service? = null
+    private var scopesLoaded = false
+
+    /**
+     * Область по умолчанию (FR-1.4): выбранная пользователем вручную; иначе сервис открытого файла или проекта IDE;
+     * иначе без базы знаний. Чужой проект из реестра сам не подставляется.
+     */
     private fun reloadScopes() {
-        val basePath = FileEditorManager.getInstance(project).selectedFiles.firstOrNull()?.path ?: project.guessProjectDir()?.path
+        val filePath = FileEditorManager.getInstance(project).selectedFiles.firstOrNull()?.path
+        val projectPath = project.guessProjectDir()?.path
         scope.coreThen(project, "TribeKnows: области", { c ->
             val items = listOf(ScopeItem.NONE) + ScopeItem.all(c)
-            val resolved = basePath?.let { runCatching { c.resolveService(it) }.getOrNull() }
-            items to resolved
-        }) { (items, resolved) ->
-            val current = (scopeBox.selectedItem as? ScopeItem)?.scope
+            fun resolve(path: String?) = path?.let { runCatching { c.resolveService(it) }.getOrNull() }
+            Triple(items, resolve(filePath) ?: resolve(projectPath), resolve(projectPath))
+        }) { (items, resolved, ofProject) ->
+            projectService = ofProject
             val saved = PropertiesComponent.getInstance(project).getValue(scopeKey())
-            val pick = items.firstOrNull { current != null && it.scope == current }
-                ?: items.firstOrNull { saved != null && it.scope?.toString() == saved }
-                ?: items.firstOrNull { resolved != null && it.scope?.kind == ScopeKind.SERVICE && it.scope.id == resolved.id }
-                ?: if (saved == "none") ScopeItem.NONE else items.getOrNull(1) ?: ScopeItem.NONE
+            val byFile = items.firstOrNull { resolved != null && it.scope?.kind == ScopeKind.SERVICE && it.scope.id == resolved.id }
+            val pick = if (saved != null) {
+                items.firstOrNull { saved == "none" && it.scope == null || it.scope?.toString() == saved } ?: byFile ?: ScopeItem.NONE
+            } else byFile ?: ScopeItem.NONE
             loadingScopes = true
             try {
                 scopeBox.removeAllItems()
@@ -171,6 +179,14 @@ class ChatPanel(
                 scopeBox.selectedItem = pick
             } finally {
                 loadingScopes = false
+            }
+            scopesLoaded = true
+            // Подсказка зависит от области: перерисовываем, пока диалог пуст
+            if (history.isEmpty() && running == null) {
+                messagesPanel.removeAll()
+                showHint()
+                messagesPanel.revalidate()
+                messagesPanel.repaint()
             }
         }
     }
@@ -191,10 +207,20 @@ class ChatPanel(
     }
 
     private fun showHint() {
+        if (!scopesLoaded) return
         val item = selectedScope()
-        val text = if (item.scope == null) "Вопрос уйдёт модели без поиска по базе знаний."
-        else "Ответ будет построен по документам области «${item.label}» со ссылками на источники."
+        val text = when {
+            item.scope != null -> "Ответ будет построен по документам, коду и заметкам области «${item.label}» со ссылками на источники."
+            projectService == null -> "<html>Проект «${project.name}» ещё не добавлен в базу знаний TribeKnows, поэтому вопрос уйдёт модели без поиска. " +
+                "Чтобы ответы строились по коду и документам этого проекта, инициализируйте его.</html>"
+            else -> "Вопрос уйдёт модели без поиска по базе знаний."
+        }
         messagesPanel.add(JBLabel(text).apply { foreground = UIUtil.getContextHelpForeground() })
+        if (item.scope == null && projectService == null) {
+            messagesPanel.add(com.intellij.ui.components.ActionLink("Инициализировать проект в TribeKnows…") {
+                AnalyzeDialog.initialize(project, scope)
+            })
+        }
     }
 
     private fun send() {

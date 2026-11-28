@@ -9,6 +9,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.JBColor
@@ -62,7 +63,8 @@ class IndexingPanel(
         },
         col("Сейчас") { it.current.orEmpty() },
     )
-    private val jobsTable = JBTable(jobsModel).apply {
+    /** TableView, а не JBTable: только он берёт отрисовщики из ColumnInfo (полоса прогресса). */
+    private val jobsTable = com.intellij.ui.table.TableView(jobsModel).apply {
         emptyText.text = "Загрузок пока не было"
         columnModel.getColumn(0).preferredWidth = 300
     }
@@ -80,6 +82,10 @@ class IndexingPanel(
     private val rebuildLabel = JBLabel().apply { foreground = JBColor.ORANGE }.shrinkable()
     private val rebuildButton = JButton("Пересобрать индексы").apply { isVisible = false }
     private val reloadTimer = Timer(300) { reload() }.apply { isRepeats = false }
+    /** Задачи только проекта базы знаний, к которому относится открытый проект IDE. */
+    private val onlyThisProject = com.intellij.ui.components.JBCheckBox("Только этот проект", true).apply { isVisible = false }
+    private var projectScopes: Set<dev.tribeknows.protocol.Scope>? = null
+    private var allJobs: List<Job> = emptyList()
 
     init {
         Disposer.register(parent, this)
@@ -125,8 +131,12 @@ class IndexingPanel(
         banner.add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { add(rebuildLabel); add(rebuildButton) })
         rebuildButton.addActionListener { rebuild() }
 
+        onlyThisProject.addActionListener { applyFilter() }
         val top = JPanel(BorderLayout()).apply {
-            add(toolbar.component, BorderLayout.NORTH)
+            add(JPanel(BorderLayout()).apply {
+                add(toolbar.component, BorderLayout.CENTER)
+                add(onlyThisProject, BorderLayout.EAST)
+            }, BorderLayout.NORTH)
             add(banner, BorderLayout.CENTER)
         }
         val failed = JPanel(BorderLayout()).apply {
@@ -157,27 +167,35 @@ class IndexingPanel(
     }
 
     private fun reload() {
+        val root = project.guessProjectDir()?.path
         scope.coreThen(project, "TribeKnows: индексация", { c ->
-            Triple(c.queue(), c.sources().filter { it.status == SourceStatus.FAILED }, c.indexes())
-        }) { (queue, failed, indexes) ->
+            val own = root?.let { runCatching { c.resolveService(it) }.getOrNull() }
+            val scopes = own?.let { s -> setOf(dev.tribeknows.protocol.Scope.project(s.projectId)) + c.services(s.projectId).map { dev.tribeknows.protocol.Scope.service(it.id) } }
+            Pair(Triple(c.queue(), c.sources().filter { it.status == SourceStatus.FAILED }, c.indexes()), scopes)
+        }) { (data, scopes) ->
+            val (queue, failed, indexes) = data
             paused = queue.paused
-            jobsModel.items = queue.jobs
-            failedModel.items = failed
+            projectScopes = scopes
+            onlyThisProject.isVisible = scopes != null
+            allJobs = queue.jobs
+            failedModel.items = failed.filter { scopes == null || !onlyThisProject.isSelected || it.scope in scopes }
+            applyFilter()
             showRebuild(indexes)
         }
     }
 
+    private fun applyFilter() {
+        val scopes = projectScopes
+        jobsModel.items = if (scopes == null || !onlyThisProject.isSelected) allJobs else allJobs.filter { it.scope == null || it.scope in scopes }
+    }
+
     /** События приходят по одной задаче: обновляем строку, не перечитывая весь список. */
     private fun upsert(job: Job) {
-        val items = jobsModel.items.toMutableList()
+        val items = allJobs.toMutableList()
         val i = items.indexOfFirst { it.id == job.id }
-        if (i >= 0) {
-            items[i] = job
-            jobsModel.items = items
-        } else {
-            items.add(0, job)
-            jobsModel.items = items
-        }
+        if (i >= 0) items[i] = job else items.add(0, job)
+        allJobs = items
+        applyFilter()
         if (job.state == JobState.DONE || job.state == JobState.FAILED) reloadTimer.restart()
     }
 
