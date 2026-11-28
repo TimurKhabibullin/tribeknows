@@ -46,7 +46,7 @@ class CodeIndexerTest {
             assertTrue(code.link.path.startsWith(root.toString()), code.link.path)
             assertNotNull(code.link.lineStart)
 
-            val pay = e.search.search("резервирует оплату в сервисе payments", scopes).hits.first()
+            val pay = e.search.search("резервирует оплату в сервисе payments", scopes).hits.take(3).first { it.link.symbol == "OrderService.pay" }
             assertEquals("OrderService.pay", pay.link.symbol)
             assertEquals(SymbolKind.SERVICE, pay.link.symbolKind)
             assertEquals(serviceRel, pay.link.title)

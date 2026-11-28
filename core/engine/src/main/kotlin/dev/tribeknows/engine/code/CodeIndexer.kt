@@ -176,7 +176,7 @@ class CodeIndexer(
                             lineEnd = c.lineEnd,
                             ordinal = c.ordinal,
                             text = c.text,
-                            searchText = prefix + (c.context?.let { "\n$it" } ?: "") + "\n" + c.text,
+                            searchText = prefix + "\n" + describe(c) + (c.context?.let { "\n$it" } ?: "") + "\n" + c.text,
                             vector = EMPTY,
                             symbol = c.symbol,
                             symbolKind = c.kind.name,
@@ -265,6 +265,17 @@ class CodeIndexer(
         private const val BATCH_CHUNKS = 256
         private const val BATCH_FILES = 100
         private val EMPTY = FloatArray(0)
+
+        /**
+         * Имя символа словами: `OwnerEntityMapper.map` → `Owner Entity Mapper map`. Модель эмбеддингов
+         * плохо понимает слитные идентификаторы, и маленький класс без комментариев иначе не находится
+         * по вопросу на естественном языке. Описание типа словами проверялось и ухудшило поиск (docs/adr/0008).
+         */
+        fun describe(c: CodeChunk): String = c.symbol?.split('.')?.joinToString(" ") { words(it) }.orEmpty()
+
+        /** `OwnerEntityMapper` → `Owner Entity Mapper`, `findByCustomerId` → `find By Customer Id`. */
+        fun words(identifier: String): String =
+            identifier.replace(Regex("([a-z0-9])([A-Z])"), "$1 $2").replace(Regex("([A-Z]+)([A-Z][a-z])"), "$1 $2").replace('_', ' ')
 
         /** Идентификатор источника в индексе: путь файла от корня сервиса. */
         fun sourceId(relative: String, isNote: Boolean) = (if (isNote) "note:" else "code:") + relative

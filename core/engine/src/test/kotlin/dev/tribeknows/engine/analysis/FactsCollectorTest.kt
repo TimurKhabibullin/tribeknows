@@ -61,3 +61,21 @@ class FactsCollectorTest {
         assertEquals(1, f.testAnnotations["MockK"])
     }
 }
+
+/** Реальный проект: Spring PetClinic Microservices (скачивается testdata/fetch-external.sh; без него тест пропускается). */
+class PetClinicFactsTest {
+    private val root = java.nio.file.Path.of(System.getProperty("tribe.testdata"), "external", "spring-petclinic-microservices")
+
+    @Test
+    fun `facts of a maven module take versions from the parent pom`() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(java.nio.file.Files.isDirectory(root), "PetClinic не скачан")
+        val module = root.resolve("spring-petclinic-customers-service").toRealPath()
+        val f = FactsCollector.scan(Service("c", "p", "customers", module.toString(), ServiceKind.MODULE, 0)).facts
+        println(FactsCollector.render(f))
+        assertEquals("Maven", f.buildTool)
+        assertEquals("17", f.javaVersion)
+        assertEquals("4.1.2", f.springBootVersion)
+        assertTrue(f.endpoints.any { it.method == "PUT" && it.path == "/owners/{ownerId}" && it.handler == "OwnerResource.updateOwner" }, f.endpoints.toString())
+        assertTrue("Spring Data JPA" in f.technologies, f.technologies.toString())
+    }
+}

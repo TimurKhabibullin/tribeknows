@@ -585,6 +585,7 @@ class CodeChunker(
                 lang == CodeLang.MARKDOWN -> SymbolKind.DOC
                 name in BUILD_FILES || name.endsWith(".versions.toml") || lang == CodeLang.GRADLE -> SymbolKind.BUILD
                 lower.contains("db/migration") || lower.contains("db/changelog") || lower.contains("liquibase") ||
+                    (lang == CodeLang.SQL && (name.startsWith("schema") || lower.contains("/db/"))) ||
                     Regex("^[VRU]\\d+.*__.*\\.sql$").matches(name) -> SymbolKind.MIGRATION
                 isTestPath(relative) -> SymbolKind.TEST
                 lang == CodeLang.YAML || lang == CodeLang.PROPERTIES || name.startsWith("logback") -> SymbolKind.CONFIG

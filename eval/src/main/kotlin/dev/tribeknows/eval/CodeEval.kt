@@ -33,6 +33,7 @@ fun main(args: Array<String>) {
         Embeddings.create(s, key, ModelDownloader(modelsDir) { _, _, _, _ -> })
     })
     try {
+        args.getOrNull(2)?.let { engine.settings.put(engine.settings.get().copy(embeddings = dev.tribeknows.protocol.EmbeddingSettings(model = it))) }
         val project = engine.registry.createProject("Eval")
         val service = engine.registry.createService(project.id, "code", root.toString(), ServiceKind.REPOSITORY, writeServiceYaml = false)
         while (engine.ingestion.isBusy) Thread.sleep(200)

@@ -64,7 +64,7 @@ object BuildFiles {
                 }
                 name == "pom.xml" -> {
                     tool = tool ?: "Maven"
-                    val pom = runCatching { maven(text, rel) }.getOrNull() ?: continue
+                    val pom = runCatching { maven(text, rel, file) }.getOrNull() ?: continue
                     deps += pom.dependencies
                     java = java ?: pom.javaVersion
                     kotlin = kotlin ?: pom.kotlinVersion
@@ -105,22 +105,46 @@ object BuildFiles {
 
     private data class Pom(val dependencies: List<Dependency>, val javaVersion: String?, val kotlinVersion: String?, val springBootVersion: String?)
 
-    private fun maven(text: String, file: String): Pom {
+    private fun parsePom(text: String): Element {
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = false
             // Внешние сущности не загружаются: файл чужой
             setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
         }
-        val doc = factory.newDocumentBuilder().parse(text.byteInputStream())
-        val project = doc.documentElement
+        return factory.newDocumentBuilder().parse(text.byteInputStream()).documentElement
+    }
+
+    private fun properties(project: Element): Map<String, String> {
         val props = HashMap<String, String>()
         child(project, "properties")?.let { p ->
             val nodes = p.childNodes
             for (i in 0 until nodes.length) (nodes.item(i) as? Element)?.let { props[it.tagName] = it.textContent.trim() }
         }
-        val parent = child(project, "parent")
+        return props
+    }
+
+    private fun maven(text: String, file: String, path: Path): Pom {
+        val project = parsePom(text)
+        val props = HashMap<String, String>()
         var boot: String? = null
-        if (parent != null && text(parent, "groupId") == "org.springframework.boot") boot = text(parent, "version")
+        // Модуль многомодульного проекта: версии Spring Boot и Java обычно в родительском pom.xml
+        var parent = child(project, "parent")
+        var dir = path.parent
+        var depth = 0
+        while (parent != null && depth < 4) {
+            if (text(parent, "groupId") == "org.springframework.boot") {
+                boot = boot ?: text(parent, "version")
+                break
+            }
+            val parentFile = dir.resolve(text(parent, "relativePath") ?: "../pom.xml").normalize().let { if (Files.isDirectory(it)) it.resolve("pom.xml") else it }
+            if (!Files.isRegularFile(parentFile)) break
+            val parentPom = runCatching { parsePom(Files.readString(parentFile)) }.getOrNull() ?: break
+            properties(parentPom).forEach { (k, v) -> props.putIfAbsent(k, v) }
+            parent = child(parentPom, "parent")
+            dir = parentFile.parent
+            depth++
+        }
+        props.putAll(properties(project))
         props["project.version"] = text(project, "version") ?: ""
         fun resolve(v: String?): String? = v?.let { Regex("""\$\{([^}]+)}""").replace(it) { m -> props[m.groupValues[1]] ?: m.value } }
 

@@ -1,0 +1,34 @@
+# Эталонные вопросы по коду Spring PetClinic Microservices (коммит 81152fa, скачивается testdata/fetch-external.sh)
+# вопрос	ожидаемый файл (путь от корня репозитория)
+Где создаётся новый владелец питомца?	spring-petclinic-customers-service/src/main/java/org/springframework/samples/petclinic/customers/web/OwnerResource.java
+Что происходит при обновлении владельца, которого нет в базе?	spring-petclinic-customers-service/src/main/java/org/springframework/samples/petclinic/customers/web/OwnerResource.java
+Which exception is thrown when an owner cannot be found?	spring-petclinic-customers-service/src/main/java/org/springframework/samples/petclinic/customers/web/ResourceNotFoundException.java
+Как поля запроса переносятся в сущность владельца?	spring-petclinic-customers-service/src/main/java/org/springframework/samples/petclinic/customers/web/mapper/OwnerEntityMapper.java
+Какие поля проверяются при создании владельца?	spring-petclinic-customers-service/src/main/java/org/springframework/samples/petclinic/customers/web/OwnerRequest.java
+В какой таблице хранятся владельцы?	spring-petclinic-customers-service/src/main/java/org/springframework/samples/petclinic/customers/model/Owner.java
+How are an owner's pets sorted?	spring-petclinic-customers-service/src/main/java/org/springframework/samples/petclinic/customers/model/Owner.java
+Откуда берётся список типов питомцев?	spring-petclinic-customers-service/src/main/java/org/springframework/samples/petclinic/customers/model/PetRepository.java
+Как добавить питомца владельцу?	spring-petclinic-customers-service/src/main/java/org/springframework/samples/petclinic/customers/web/PetResource.java
+Как изменяются данные питомца?	spring-petclinic-customers-service/src/main/java/org/springframework/samples/petclinic/customers/web/PetResource.java
+Где включается кэширование и в каком профиле?	spring-petclinic-vets-service/src/main/java/org/springframework/samples/petclinic/vets/system/CacheConfig.java
+Какие настройки кэша ветеринаров задаются в конфигурации?	spring-petclinic-vets-service/src/main/java/org/springframework/samples/petclinic/vets/system/VetsProperties.java
+Как ветеринар связан со своими специальностями?	spring-petclinic-vets-service/src/main/java/org/springframework/samples/petclinic/vets/model/Vet.java
+Где кэшируется список ветеринаров?	spring-petclinic-vets-service/src/main/java/org/springframework/samples/petclinic/vets/web/VetResource.java
+Where are visits for several pets fetched in one request?	spring-petclinic-visits-service/src/main/java/org/springframework/samples/petclinic/visits/web/VisitResource.java
+Как создаётся запись о визите к ветеринару?	spring-petclinic-visits-service/src/main/java/org/springframework/samples/petclinic/visits/web/VisitResource.java
+Как в базе ищутся визиты по списку питомцев?	spring-petclinic-visits-service/src/main/java/org/springframework/samples/petclinic/visits/model/VisitRepository.java
+Как шлюз собирает данные владельца вместе с визитами его питомцев?	spring-petclinic-api-gateway/src/main/java/org/springframework/samples/petclinic/api/boundary/web/ApiGatewayController.java
+Что шлюз отвечает пользователю, если сервис за ним не отвечает?	spring-petclinic-api-gateway/src/main/java/org/springframework/samples/petclinic/api/boundary/web/FallbackController.java
+Как настроены circuit breaker и тайм-ауты в шлюзе?	spring-petclinic-api-gateway/src/main/java/org/springframework/samples/petclinic/api/ApiGatewayApplication.java
+How does the gateway call the customers service?	spring-petclinic-api-gateway/src/main/java/org/springframework/samples/petclinic/api/application/CustomersServiceClient.java
+Как шлюз запрашивает визиты сразу для нескольких питомцев?	spring-petclinic-api-gateway/src/main/java/org/springframework/samples/petclinic/api/application/VisitsServiceClient.java
+Где описаны маршруты шлюза к сервисам?	spring-petclinic-api-gateway/src/main/resources/application.yml
+Как чат-бот запоминает историю разговора?	spring-petclinic-genai-service/src/main/java/org/springframework/samples/petclinic/genai/PetclinicChatClient.java
+Какие инструменты доступны языковой модели в чате клиники?	spring-petclinic-genai-service/src/main/java/org/springframework/samples/petclinic/genai/PetclinicTools.java
+Как данные о ветеринарах попадают в векторное хранилище при старте?	spring-petclinic-genai-service/src/main/java/org/springframework/samples/petclinic/genai/VectorStoreController.java
+How does the AI service find vets relevant to a question?	spring-petclinic-genai-service/src/main/java/org/springframework/samples/petclinic/genai/AIDataProvider.java
+Где настраиваются метрики Micrometer в сервисе клиентов?	spring-petclinic-customers-service/src/main/java/org/springframework/samples/petclinic/customers/config/MetricConfig.java
+Как устроена таблица визитов в базе?	spring-petclinic-visits-service/src/main/resources/db/hsqldb/schema.sql
+Where does the config server load configuration from?	spring-petclinic-config-server/src/main/resources/application.yml
+Как в тестах проверяется ответ на запрос несуществующего питомца?	spring-petclinic-customers-service/src/test/java/org/springframework/samples/petclinic/customers/web/PetResourceTest.java
+Как в тестах шлюза подменяются ответы сервиса визитов?	spring-petclinic-api-gateway/src/test/java/org/springframework/samples/petclinic/api/application/VisitsServiceClientIntegrationTest.java
