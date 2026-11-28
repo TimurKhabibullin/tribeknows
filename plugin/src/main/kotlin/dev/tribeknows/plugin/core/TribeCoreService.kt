@@ -6,6 +6,7 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.extensions.PluginId
 import dev.tribeknows.plugin.settings.TribeSecrets
+import dev.tribeknows.protocol.CoreEvent
 import dev.tribeknows.protocol.CoreState
 import dev.tribeknows.protocol.SecretsRequest
 import dev.tribeknows.protocol.TribeHome
@@ -13,7 +14,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -45,6 +49,25 @@ class TribeCoreService(val scope: CoroutineScope) {
 
     private val _state = MutableStateFlow<CoreUiState>(CoreUiState.Stopped)
     val state: StateFlow<CoreUiState> = _state
+
+    private val _events = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** События ядра: прогресс загрузки, изменения реестра. После переподключения приходит [CoreEvent.RegistryChanged]. */
+    val events: SharedFlow<CoreEvent> = _events
+    private val eventsStarted = AtomicBoolean(false)
+
+    /** Запрос к ядру в фоновом потоке; при обрыве связи следующий вызов переподключится. */
+    suspend fun <T> call(block: (CoreClient) -> T): T {
+        val c = client()
+        return try {
+            runInterruptible(Dispatchers.IO) { block(c) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            reportFailure(c, e)
+            throw e
+        }
+    }
 
     /** Клиент к работающему ядру; при необходимости запускает его. Бросает [CoreStartException]. */
     suspend fun client(): CoreClient {
@@ -83,6 +106,7 @@ class TribeCoreService(val scope: CoroutineScope) {
             runInterruptible(Dispatchers.IO) { connected.putSecrets(SecretsRequest(keys)) }
             _state.value = CoreUiState.Ready
             startHeartbeat()
+            startEvents()
             return connected
         } catch (e: CancellationException) {
             _state.value = CoreUiState.Stopped
@@ -130,6 +154,30 @@ class TribeCoreService(val scope: CoroutineScope) {
                     client = null
                     _state.value = CoreUiState.Unavailable(e.message ?: "нет ответа")
                 }
+            }
+        }
+    }
+
+    /** Поток событий в отдельном потоке с переподключением: SSE держит соединение открытым. */
+    private fun startEvents() {
+        if (!eventsStarted.compareAndSet(false, true)) return
+        scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                val c = client
+                if (c == null) {
+                    delay(2_000)
+                    continue
+                }
+                try {
+                    // Пока соединения не было, события могли потеряться — просим интерфейс перечитать данные
+                    _events.tryEmit(CoreEvent.RegistryChanged)
+                    runInterruptible { c.events { _events.tryEmit(it) } }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log.debug("Поток событий прерван: ${e.message}")
+                }
+                delay(1_000)
             }
         }
     }

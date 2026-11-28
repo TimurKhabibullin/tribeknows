@@ -1,0 +1,236 @@
+package dev.tribeknows.plugin.ui
+
+import com.intellij.icons.AllIcons
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.util.Disposer
+import com.intellij.ui.JBColor
+import com.intellij.ui.JBSplitter
+import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.JBScrollPane
+import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.ui.table.JBTable
+import com.intellij.util.ui.ColumnInfo
+import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.ListTableModel
+import com.intellij.util.ui.UIUtil
+import dev.tribeknows.plugin.core.TribeCoreService
+import dev.tribeknows.protocol.CoreEvent
+import dev.tribeknows.protocol.IndexInfo
+import dev.tribeknows.protocol.Job
+import dev.tribeknows.protocol.JobState
+import dev.tribeknows.protocol.Source
+import dev.tribeknows.protocol.SourceStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.awt.BorderLayout
+import java.awt.Component
+import java.awt.FlowLayout
+import javax.swing.JButton
+import javax.swing.JPanel
+import javax.swing.JProgressBar
+import javax.swing.JTable
+import javax.swing.Timer
+import javax.swing.table.TableCellRenderer
+
+/**
+ * Вкладка «Индексация» (FR-2.5, FR-4.4): очередь загрузки с прогрессом, пауза и отмена,
+ * файлы с ошибками, загрузка встроенной модели и пересборка индексов после смены модели.
+ */
+class IndexingPanel(
+    private val project: Project,
+    private val scope: CoroutineScope,
+    parent: Disposable,
+) : JPanel(BorderLayout()), Disposable {
+
+    private var paused = false
+    private val jobsModel = ListTableModel<Job>(
+        col("Задача") { it.title },
+        col("Состояние") { stateText(it.state) },
+        object : ColumnInfo<Job, Job>("Прогресс") {
+            override fun valueOf(item: Job) = item
+            override fun getRenderer(item: Job?): TableCellRenderer = ProgressRenderer
+        },
+        col("Сейчас") { it.current.orEmpty() },
+    )
+    private val jobsTable = JBTable(jobsModel).apply {
+        emptyText.text = "Загрузок пока не было"
+        columnModel.getColumn(0).preferredWidth = 300
+    }
+    private val failedModel = ListTableModel<Source>(
+        colS("Документ") { it.fileName },
+        colS("Ошибка") { it.error.orEmpty() },
+    )
+    private val failedTable = JBTable(failedModel).apply {
+        emptyText.text = "Ошибок нет"
+        columnModel.getColumn(1).preferredWidth = 500
+    }
+
+    private val banner = JPanel(VerticalLayout(JBUI.scale(4))).apply { border = JBUI.Borders.empty(4, 8) }
+    private val downloadLabel = JBLabel().apply { foreground = UIUtil.getContextHelpForeground() }
+    private val rebuildLabel = JBLabel().apply { foreground = JBColor.ORANGE }
+    private val rebuildButton = JButton("Пересобрать индексы").apply { isVisible = false }
+    private val reloadTimer = Timer(300) { reload() }.apply { isRepeats = false }
+
+    init {
+        Disposer.register(parent, this)
+        val toolbar = ActionManager.getInstance().createActionToolbar("TribeIndexing", DefaultActionGroup(
+            object : AnAction() {
+                override fun actionPerformed(e: AnActionEvent) {
+                    val pause = !paused
+                    scope.core(project, "TribeKnows: очередь") { it.pauseQueue(pause) }
+                }
+                override fun update(e: AnActionEvent) {
+                    e.presentation.text = if (paused) "Продолжить загрузку" else "Приостановить загрузку"
+                    e.presentation.icon = if (paused) AllIcons.Actions.Resume else AllIcons.Actions.Pause
+                }
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            },
+            object : AnAction("Отменить выбранную задачу", null, AllIcons.Actions.Cancel) {
+                override fun actionPerformed(e: AnActionEvent) {
+                    val job = selectedJob() ?: return
+                    scope.core(project, "TribeKnows: отмена") { it.cancelJob(job.id) }
+                }
+                override fun update(e: AnActionEvent) {
+                    e.presentation.isEnabled = selectedJob()?.state.let { it == JobState.QUEUED || it == JobState.RUNNING }
+                }
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            },
+            object : AnAction("Повторить загрузку файлов с ошибками", null, AllIcons.Actions.ForceRefresh) {
+                override fun actionPerformed(e: AnActionEvent) {
+                    val ids = failedModel.items.map { it.id }
+                    scope.core(project, "TribeKnows: повтор") { c -> ids.forEach { c.reindexSource(it) } }
+                }
+                override fun update(e: AnActionEvent) {
+                    e.presentation.isEnabled = failedModel.items.isNotEmpty()
+                }
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            },
+            object : AnAction("Обновить", null, AllIcons.Actions.Refresh) {
+                override fun actionPerformed(e: AnActionEvent) = reload()
+            },
+        ), true).apply { targetComponent = this@IndexingPanel }
+
+        banner.add(downloadLabel)
+        banner.add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { add(rebuildLabel); add(rebuildButton) })
+        rebuildButton.addActionListener { rebuild() }
+
+        val top = JPanel(BorderLayout()).apply {
+            add(toolbar.component, BorderLayout.NORTH)
+            add(banner, BorderLayout.CENTER)
+        }
+        val failed = JPanel(BorderLayout()).apply {
+            add(JBLabel("Файлы с ошибками").apply { border = JBUI.Borders.empty(4, 8) }, BorderLayout.NORTH)
+            add(JBScrollPane(failedTable), BorderLayout.CENTER)
+        }
+        add(top, BorderLayout.NORTH)
+        add(JBSplitter(true, 0.6f).apply {
+            firstComponent = JBScrollPane(jobsTable)
+            secondComponent = failed
+        }, BorderLayout.CENTER)
+
+        reload()
+        scope.launch {
+            TribeCoreService.getInstance().events.collect { e ->
+                withContext(Dispatchers.EDT) {
+                    when (e) {
+                        is CoreEvent.JobChanged -> upsert(e.job)
+                        is CoreEvent.QueueChanged -> paused = e.paused
+                        is CoreEvent.ModelDownload -> downloadLabel.text = if (e.finished) ""
+                        else "Загрузка модели эмбеддингов ${e.model}: ${e.doneBytes / 1_000_000} из ${e.totalBytes / 1_000_000} МБ (один раз)"
+                        is CoreEvent.SourceChanged, is CoreEvent.SourceDeleted, is CoreEvent.RegistryChanged -> reloadTimer.restart()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun reload() {
+        scope.coreThen(project, "TribeKnows: индексация", { c ->
+            Triple(c.queue(), c.sources().filter { it.status == SourceStatus.FAILED }, c.indexes())
+        }) { (queue, failed, indexes) ->
+            paused = queue.paused
+            jobsModel.items = queue.jobs
+            failedModel.items = failed
+            showRebuild(indexes)
+        }
+    }
+
+    /** События приходят по одной задаче: обновляем строку, не перечитывая весь список. */
+    private fun upsert(job: Job) {
+        val items = jobsModel.items.toMutableList()
+        val i = items.indexOfFirst { it.id == job.id }
+        if (i >= 0) {
+            items[i] = job
+            jobsModel.items = items
+        } else {
+            items.add(0, job)
+            jobsModel.items = items
+        }
+        if (job.state == JobState.DONE || job.state == JobState.FAILED) reloadTimer.restart()
+    }
+
+    private fun showRebuild(indexes: List<IndexInfo>) {
+        val stale = indexes.filter { it.needsRebuild }
+        rebuildButton.isVisible = stale.isNotEmpty()
+        rebuildLabel.text = if (stale.isEmpty()) ""
+        else "Модель эмбеддингов изменилась: индексы областей (${stale.size}) построены моделью ${stale.first().embeddingModel}. " +
+            "Пока индекс не пересобран, работает только полнотекстовый поиск.  "
+    }
+
+    private fun rebuild() {
+        val ok = Messages.showYesNoDialog(
+            project,
+            "Все документы затронутых областей будут заново разобраны и пересчитаны новой моделью. Это может занять несколько минут.",
+            "Пересобрать индексы",
+            "Пересобрать",
+            "Отмена",
+            null,
+        )
+        if (ok == Messages.YES) scope.core(project, "TribeKnows: пересборка") { it.rebuildIndexes() }
+    }
+
+    private fun selectedJob(): Job? = jobsTable.selectedRow.takeIf { it >= 0 }?.let { jobsModel.getItem(jobsTable.convertRowIndexToModel(it)) }
+
+    override fun dispose() {
+        reloadTimer.stop()
+    }
+
+    private object ProgressRenderer : TableCellRenderer {
+        private val bar = JProgressBar().apply { isStringPainted = true }
+        override fun getTableCellRendererComponent(table: JTable, value: Any?, isSelected: Boolean, hasFocus: Boolean, row: Int, column: Int): Component {
+            val job = value as? Job ?: return bar
+            bar.maximum = job.total.coerceAtLeast(1)
+            bar.value = job.done + job.failed
+            bar.string = "${job.done + job.failed} из ${job.total}" + if (job.failed > 0) ", ошибок: ${job.failed}" else ""
+            return bar
+        }
+    }
+
+    companion object {
+        fun stateText(s: JobState) = when (s) {
+            JobState.QUEUED -> "в очереди"
+            JobState.RUNNING -> "идёт"
+            JobState.DONE -> "готово"
+            JobState.FAILED -> "с ошибками"
+            JobState.CANCELLED -> "отменено"
+        }
+
+        private fun col(name: String, value: (Job) -> String) = object : ColumnInfo<Job, String>(name) {
+            override fun valueOf(item: Job) = value(item)
+        }
+
+        private fun colS(name: String, value: (Source) -> String) = object : ColumnInfo<Source, String>(name) {
+            override fun valueOf(item: Source) = value(item)
+        }
+    }
+}

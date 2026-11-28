@@ -1,0 +1,463 @@
+package dev.tribeknows.plugin.ui
+
+import com.intellij.icons.AllIcons
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.fileChooser.FileChooser
+import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.guessProjectDir
+import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.ui.popup.PopupStep
+import com.intellij.openapi.ui.popup.util.BaseListPopupStep
+import com.intellij.openapi.util.Disposer
+import com.intellij.ui.ColoredTreeCellRenderer
+import com.intellij.ui.JBColor
+import com.intellij.ui.JBSplitter
+import com.intellij.ui.PopupHandler
+import com.intellij.ui.SimpleTextAttributes
+import com.intellij.ui.components.JBCheckBox
+import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.JBScrollPane
+import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.ui.table.JBTable
+import com.intellij.ui.treeStructure.Tree
+import com.intellij.util.ui.ColumnInfo
+import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.ListTableModel
+import com.intellij.util.ui.UIUtil
+import dev.tribeknows.plugin.core.CoreClient
+import dev.tribeknows.plugin.core.TribeCoreService
+import dev.tribeknows.protocol.AddSourcesResponse
+import dev.tribeknows.protocol.CoreEvent
+import dev.tribeknows.protocol.CreateServiceRequest
+import dev.tribeknows.protocol.DiscoverResponse
+import dev.tribeknows.protocol.Project as TribeProject
+import dev.tribeknows.protocol.Scope
+import dev.tribeknows.protocol.ScopeKind
+import dev.tribeknows.protocol.Service
+import dev.tribeknows.protocol.ServiceKind
+import dev.tribeknows.protocol.Source
+import dev.tribeknows.protocol.SourceStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.awt.BorderLayout
+import java.awt.datatransfer.DataFlavor
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import javax.swing.JComponent
+import javax.swing.JPanel
+import javax.swing.JTree
+import javax.swing.ListSelectionModel
+import javax.swing.Timer
+import javax.swing.TransferHandler
+import javax.swing.tree.DefaultMutableTreeNode
+import javax.swing.tree.DefaultTreeModel
+import javax.swing.tree.TreePath
+import javax.swing.tree.TreeSelectionModel
+
+/**
+ * Вкладка «База знаний» (FR-10.1, FR-2.2, FR-2.6, FR-2.7): дерево проект → сервисы,
+ * список документов выбранной области, загрузка через диалог и перетаскиванием.
+ */
+class KnowledgePanel(
+    private val project: Project,
+    private val scope: CoroutineScope,
+    parent: Disposable,
+) : JPanel(BorderLayout()), Disposable {
+
+    private val root = DefaultMutableTreeNode("TribeKnows")
+    private val treeModel = DefaultTreeModel(root)
+    private val tree = Tree(treeModel).apply {
+        isRootVisible = false
+        showsRootHandles = true
+        selectionModel.selectionMode = TreeSelectionModel.SINGLE_TREE_SELECTION
+        cellRenderer = object : ColoredTreeCellRenderer() {
+            override fun customizeCellRenderer(tree: JTree, value: Any?, selected: Boolean, expanded: Boolean, leaf: Boolean, row: Int, hasFocus: Boolean) {
+                when (val o = (value as? DefaultMutableTreeNode)?.userObject) {
+                    is TribeProject -> {
+                        icon = AllIcons.Nodes.Folder
+                        append(o.name, SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES)
+                        append("  общие документы проекта", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+                    }
+                    is Service -> {
+                        icon = AllIcons.Nodes.Module
+                        append(o.name)
+                        append("  " + o.rootPath, SimpleTextAttributes.GRAYED_ATTRIBUTES)
+                    }
+                    else -> append(o?.toString().orEmpty())
+                }
+            }
+        }
+        emptyText.text = "Проектов пока нет"
+        emptyText.appendSecondaryText("Создать проект", SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) { createProject() }
+    }
+
+    private val statusFilter = ComboBox(arrayOf("Все", "Готовы", "В очереди", "С ошибками"))
+    private val sourcesModel = ListTableModel<Source>(
+        column("Документ") { it.fileName },
+        column("Состояние") { statusText(it.status) },
+        column("Фрагменты") { if (it.status == SourceStatus.READY) it.chunkCount.toString() else "" },
+        column("Изменён") { DATE.format(Date(it.updatedAt)) },
+        column("Ошибка") { it.error.orEmpty() },
+    )
+    private val sourcesTable = JBTable(sourcesModel).apply {
+        setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION)
+        emptyText.text = "Выберите проект или сервис слева"
+        columnModel.getColumn(0).preferredWidth = 260
+        columnModel.getColumn(4).preferredWidth = 260
+    }
+    private val scopeTitle = JBLabel().apply { border = JBUI.Borders.empty(4, 8) }
+    private var allSources: List<Source> = emptyList()
+    private val reloadTimer = Timer(400) { reloadSources() }.apply { isRepeats = false }
+
+    init {
+        Disposer.register(parent, this)
+        val treeToolbar = ActionManager.getInstance().createActionToolbar("TribeKnowledgeTree", DefaultActionGroup(
+            action("Новый проект", AllIcons.General.Add) { createProject() },
+            action("Добавить сервис (папку репозитория или модули)", AllIcons.Nodes.Module) { addService() },
+            action("Переименовать проект", AllIcons.Actions.Edit, { selectedProject() != null && selectedService() == null }) { renameProject() },
+            action("Удалить проект или сервис", AllIcons.General.Remove, { selectedProject() != null }) { deleteSelected() },
+            action("Обновить", AllIcons.Actions.Refresh) { reloadTree() },
+        ), true).apply { targetComponent = tree }
+
+        val sourcesToolbar = ActionManager.getInstance().createActionToolbar("TribeKnowledgeSources", DefaultActionGroup(
+            action("Загрузить документы", AllIcons.Actions.Upload, { selectedScope() != null }) { chooseAndUpload() },
+            action("Открыть", AllIcons.Actions.MenuOpen, { selectedSources().size == 1 }) { openSelected() },
+            action("Переиндексировать", AllIcons.Actions.ForceRefresh, { selectedSources().isNotEmpty() }) { reindexSelected() },
+            action("Перенести в другую область", AllIcons.Actions.Forward, { selectedSources().isNotEmpty() }) { moveSelected() },
+            action("Удалить из базы знаний", AllIcons.General.Remove, { selectedSources().isNotEmpty() }) { deleteSources() },
+        ), true).apply { targetComponent = sourcesTable }
+
+        val left = JPanel(BorderLayout()).apply {
+            add(treeToolbar.component, BorderLayout.NORTH)
+            add(JBScrollPane(tree), BorderLayout.CENTER)
+        }
+        val filterRow = JPanel(BorderLayout()).apply {
+            add(sourcesToolbar.component, BorderLayout.WEST)
+            add(JPanel(BorderLayout()).apply { add(JBLabel("Показать: "), BorderLayout.WEST); add(statusFilter, BorderLayout.CENTER) }, BorderLayout.EAST)
+        }
+        val hint = JBLabel("Перетащите файлы или папки сюда: PDF, DOC/DOCX, HTML, MHTML, webarchive, Markdown, TXT").apply {
+            foreground = UIUtil.getContextHelpForeground()
+            border = JBUI.Borders.empty(4, 8)
+        }
+        val right = JPanel(BorderLayout()).apply {
+            add(JPanel(VerticalLayout(0)).apply { add(scopeTitle); add(filterRow) }, BorderLayout.NORTH)
+            add(JBScrollPane(sourcesTable), BorderLayout.CENTER)
+            add(hint, BorderLayout.SOUTH)
+        }
+        val splitter = JBSplitter(false, 0.35f).apply {
+            firstComponent = left
+            secondComponent = right
+        }
+        add(splitter, BorderLayout.CENTER)
+
+        tree.addTreeSelectionListener { reloadSources() }
+        statusFilter.addActionListener { applyFilter() }
+        sourcesTable.addMouseListener(object : java.awt.event.MouseAdapter() {
+            override fun mouseClicked(e: java.awt.event.MouseEvent) {
+                if (e.clickCount == 2) openSelected()
+            }
+        })
+        PopupHandler.installPopupMenu(sourcesTable, DefaultActionGroup(
+            action("Открыть", AllIcons.Actions.MenuOpen) { openSelected() },
+            action("Переиндексировать", AllIcons.Actions.ForceRefresh) { reindexSelected() },
+            action("Перенести в другую область…", AllIcons.Actions.Forward) { moveSelected() },
+            action("Удалить из базы знаний", AllIcons.General.Remove) { deleteSources() },
+        ), "TribeKnowledgeSourcesPopup")
+
+        installDrop(this)
+        installDrop(sourcesTable)
+        installDrop(tree)
+
+        reloadTree()
+        scope.launch {
+            TribeCoreService.getInstance().events.collect { e ->
+                withContext(Dispatchers.EDT) {
+                    when (e) {
+                        is CoreEvent.RegistryChanged -> reloadTree()
+                        is CoreEvent.SourceChanged -> if (e.source.scope == selectedScope()) reloadTimer.restart()
+                        is CoreEvent.SourceDeleted -> if (e.scope == selectedScope()) reloadTimer.restart()
+                        else -> Unit
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- Дерево ----------
+
+    private fun reloadTree() {
+        val selected = selectedScope()
+        scope.coreThen(project, "TribeKnows: база знаний", { c -> c.projects().map { it to c.services(it.id) } }) { data ->
+            root.removeAllChildren()
+            for ((p, services) in data) {
+                val node = DefaultMutableTreeNode(p)
+                services.forEach { node.add(DefaultMutableTreeNode(it)) }
+                root.add(node)
+            }
+            treeModel.reload()
+            for (i in 0 until tree.rowCount) tree.expandRow(i)
+            select(selected ?: data.firstOrNull()?.first?.let { Scope.project(it.id) })
+        }
+    }
+
+    private fun select(target: Scope?) {
+        if (target == null) {
+            reloadSources()
+            return
+        }
+        val nodes = root.depthFirstEnumeration().toList().filterIsInstance<DefaultMutableTreeNode>()
+        val node = nodes.firstOrNull { n ->
+            when (val o = n.userObject) {
+                is TribeProject -> target.kind == ScopeKind.PROJECT && o.id == target.id
+                is Service -> target.kind == ScopeKind.SERVICE && o.id == target.id
+                else -> false
+            }
+        }
+        if (node != null) tree.selectionPath = TreePath(node.path) else reloadSources()
+    }
+
+    private fun selectedNode(): Any? = (tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject
+
+    private fun selectedService(): Service? = selectedNode() as? Service
+
+    private fun selectedProject(): TribeProject? = when (val o = selectedNode()) {
+        is TribeProject -> o
+        is Service -> ((tree.selectionPath?.parentPath?.lastPathComponent as? DefaultMutableTreeNode)?.userObject as? TribeProject)
+        else -> null
+    }
+
+    private fun selectedScope(): Scope? = when (val o = selectedNode()) {
+        is TribeProject -> Scope.project(o.id)
+        is Service -> Scope.service(o.id)
+        else -> null
+    }
+
+    private fun scopeLabel(): String = when (val o = selectedNode()) {
+        is TribeProject -> "Общие документы проекта «${o.name}»"
+        is Service -> "Документы сервиса «${o.name}» (проект «${selectedProject()?.name}»)"
+        else -> ""
+    }
+
+    private fun createProject() {
+        val name = Messages.showInputDialog(project, "Название проекта:", "Новый проект TribeKnows", null) ?: return
+        if (name.isBlank()) return
+        scope.coreThen(project, "TribeKnows: новый проект", { it.createProject(name) }) { p -> select(Scope.project(p.id)) }
+    }
+
+    private fun renameProject() {
+        val p = selectedProject() ?: return
+        val name = Messages.showInputDialog(project, "Новое название:", "Переименовать проект", null, p.name, null) ?: return
+        if (name.isBlank() || name == p.name) return
+        scope.core(project, "TribeKnows: переименование") { it.renameProject(p.id, name) }
+    }
+
+    private fun deleteSelected() {
+        val service = selectedService()
+        val p = selectedProject() ?: return
+        val (title, text) = if (service != null) {
+            "Удалить сервис" to "Удалить сервис «${service.name}» из базы знаний вместе с его индексом и загруженными документами?\n\nФайлы в папке ${service.rootPath} не изменятся."
+        } else {
+            "Удалить проект" to "Удалить проект «${p.name}» со всеми сервисами, индексами, загруженными документами и историей диалогов?\n\nФайлы в репозиториях не изменятся."
+        }
+        if (Messages.showYesNoDialog(project, text, title, "Удалить", "Отмена", Messages.getWarningIcon()) != Messages.YES) return
+        scope.core(project, "TribeKnows: удаление") { c -> if (service != null) c.deleteService(service.id) else c.deleteProject(p.id) }
+    }
+
+    /** Сервис — папка репозитория или модули монорепозитория (FR-1.2, FR-1.3). */
+    private fun addService() {
+        val p = selectedProject()
+        if (p == null) {
+            Messages.showInfoMessage(project, "Сначала создайте проект или выберите его в дереве.", "Добавить сервис")
+            return
+        }
+        val descriptor = FileChooserDescriptorFactory.createSingleFolderDescriptor().withTitle("Папка сервиса или монорепозитория")
+        val folder = FileChooser.chooseFile(descriptor, project, project.guessProjectDir()) ?: return
+        scope.coreThen(project, "TribeKnows: добавление сервиса", { it.discover(folder.path) }) { found ->
+            found.registered?.let {
+                Messages.showInfoMessage(project, "Папка уже зарегистрирована как сервис «${it.name}».", "Добавить сервис")
+                return@coreThen
+            }
+            val dialog = AddServiceDialog(found)
+            if (!dialog.showAndGet()) return@coreThen
+            val requests = dialog.selected().map { (name, path, kind) -> CreateServiceRequest(p.id, name, path, kind) }
+            scope.coreThen(project, "TribeKnows: добавление сервиса", { c -> requests.map { c.createService(it) } }) { created ->
+                created.lastOrNull()?.let { select(Scope.service(it.id)) }
+            }
+        }
+    }
+
+    /** Выбор: весь репозиторий одним сервисом или отдельные модули. */
+    private inner class AddServiceDialog(private val found: DiscoverResponse) : DialogWrapper(project) {
+        private val wholeRepo = JBCheckBox("Вся папка: ${found.suggestedName}", found.modules.isEmpty())
+        private val moduleBoxes = found.modules.filter { it.registered == null }.map { JBCheckBox("Модуль ${it.name}  ${it.path}", true) to it }
+
+        init {
+            title = "Добавить сервис"
+            init()
+        }
+
+        override fun createCenterPanel(): JComponent = JPanel(VerticalLayout(JBUI.scale(6))).apply {
+            add(JBLabel("Папка: ${found.rootPath}"))
+            add(wholeRepo)
+            if (moduleBoxes.isNotEmpty()) {
+                add(JBLabel("Найдены модули сборки — каждый можно добавить отдельным сервисом:").apply { border = JBUI.Borders.emptyTop(8) })
+                moduleBoxes.forEach { add(it.first) }
+            }
+        }
+
+        fun selected(): List<Triple<String, String, ServiceKind>> = buildList {
+            if (wholeRepo.isSelected) add(Triple(found.suggestedName, found.rootPath, ServiceKind.REPOSITORY))
+            moduleBoxes.filter { it.first.isSelected }.forEach { (_, m) -> add(Triple(m.name, m.path, ServiceKind.MODULE)) }
+        }
+    }
+
+    // ---------- Документы ----------
+
+    private fun reloadSources() {
+        val target = selectedScope()
+        scopeTitle.text = scopeLabel()
+        if (target == null) {
+            allSources = emptyList()
+            applyFilter()
+            return
+        }
+        scope.coreThen(project, "TribeKnows: документы", { it.sources(target) }) { list ->
+            if (selectedScope() == target) {
+                allSources = list
+                applyFilter()
+            }
+        }
+    }
+
+    private fun applyFilter() {
+        val wanted = when (statusFilter.selectedIndex) {
+            1 -> setOf(SourceStatus.READY)
+            2 -> setOf(SourceStatus.QUEUED, SourceStatus.INDEXING)
+            3 -> setOf(SourceStatus.FAILED)
+            else -> null
+        }
+        val selectedIds = selectedSources().map { it.id }.toSet()
+        sourcesModel.items = allSources.filter { wanted == null || it.status in wanted }
+        sourcesModel.items.forEachIndexed { i, s -> if (s.id in selectedIds) sourcesTable.addRowSelectionInterval(i, i) }
+        sourcesTable.emptyText.text = if (selectedScope() == null) "Выберите проект или сервис слева" else "Документов нет — перетащите файлы сюда"
+    }
+
+    private fun selectedSources(): List<Source> = sourcesTable.selectedRows.map { sourcesModel.getItem(sourcesTable.convertRowIndexToModel(it)) }
+
+    private fun chooseAndUpload() {
+        val target = selectedScope() ?: return
+        val descriptor = FileChooserDescriptorFactory.createAllButJarContentsDescriptor().withTitle("Документы для базы знаний")
+        val files = FileChooser.chooseFiles(descriptor, project, null)
+        if (files.isNotEmpty()) upload(project, scope, target, files.map { it.path })
+    }
+
+    private fun openSelected() {
+        val s = selectedSources().singleOrNull() ?: return
+        SourceOpener.open(project, dev.tribeknows.protocol.SourceLink(dev.tribeknows.protocol.SourceKind.DOCUMENT, s.id, s.storedPath, s.fileName))
+    }
+
+    private fun reindexSelected() {
+        val ids = selectedSources().map { it.id }
+        scope.core(project, "TribeKnows: переиндексация") { c -> ids.forEach { c.reindexSource(it) } }
+    }
+
+    private fun deleteSources() {
+        val list = selectedSources()
+        if (list.isEmpty()) return
+        val text = if (list.size == 1) "Удалить «${list.single().fileName}» из базы знаний?" else "Удалить документов из базы знаний: ${list.size}?"
+        if (Messages.showYesNoDialog(project, "$text\n\nИсходные файлы не изменятся.", "Удалить документы", "Удалить", "Отмена", null) != Messages.YES) return
+        scope.core(project, "TribeKnows: удаление") { c -> list.forEach { c.deleteSource(it.id) } }
+    }
+
+    /** Перенос в другую область (FR-2.2). */
+    private fun moveSelected() {
+        val list = selectedSources()
+        if (list.isEmpty()) return
+        val current = selectedScope()
+        scope.coreThen(project, "TribeKnows: перенос", { ScopeItem.all(it).filter { item -> item.scope != current } }) { items ->
+            if (items.isEmpty()) return@coreThen
+            val step = object : BaseListPopupStep<ScopeItem>("Перенести в", items) {
+                override fun getTextFor(value: ScopeItem) = value.label
+                override fun onChosen(selectedValue: ScopeItem, finalChoice: Boolean): PopupStep<*>? {
+                    doFinalStep {
+                        scope.core(project, "TribeKnows: перенос") { c -> list.forEach { c.moveSource(it.id, selectedValue.scope!!) } }
+                    }
+                    return FINAL_CHOICE
+                }
+            }
+            JBPopupFactory.getInstance().createListPopup(step).showInFocusCenter()
+        }
+    }
+
+    private fun installDrop(component: JComponent) {
+        component.transferHandler = object : TransferHandler() {
+            override fun canImport(support: TransferSupport) = support.isDataFlavorSupported(DataFlavor.javaFileListFlavor)
+
+            override fun importData(support: TransferSupport): Boolean {
+                val target = selectedScope()
+                if (target == null) {
+                    notifyError(project, "TribeKnows", "Выберите проект или сервис, в который загрузить документы")
+                    return false
+                }
+                @Suppress("UNCHECKED_CAST")
+                val files = runCatching { support.transferable.getTransferData(DataFlavor.javaFileListFlavor) as List<File> }.getOrNull() ?: return false
+                upload(project, scope, target, files.map { it.absolutePath })
+                return true
+            }
+        }
+    }
+
+    override fun dispose() {
+        reloadTimer.stop()
+    }
+
+    companion object {
+        private val DATE = SimpleDateFormat("dd.MM.yyyy HH:mm")
+
+        fun statusText(s: SourceStatus) = when (s) {
+            SourceStatus.QUEUED -> "в очереди"
+            SourceStatus.INDEXING -> "индексируется"
+            SourceStatus.READY -> "готов"
+            SourceStatus.FAILED -> "ошибка"
+        }
+
+        /** Загрузка файлов в область с итоговым уведомлением: что принято, что пропущено и почему. */
+        fun upload(project: Project, scope: CoroutineScope, target: Scope, paths: List<String>) {
+            scope.coreThen(project, "TribeKnows: загрузка", { c: CoreClient -> c.addSources(target, paths) }) { r: AddSourcesResponse ->
+                val parts = buildList {
+                    if (r.queued.isNotEmpty()) add("В очереди: ${r.queued.size}. Ход загрузки — на вкладке «Индексация».")
+                    if (r.duplicates.isNotEmpty()) add("Уже загружены: ${r.duplicates.size}")
+                    r.rejected.forEach { add("${File(it.path).name}: ${it.reason}") }
+                }
+                if (r.rejected.isNotEmpty() && r.queued.isEmpty()) notifyError(project, "TribeKnows: файлы не приняты", parts.joinToString("\n"))
+                else notifyInfo(project, "TribeKnows: загрузка документов", parts.joinToString("\n").ifEmpty { "Нет файлов для загрузки" })
+            }
+        }
+
+        private fun column(name: String, value: (Source) -> String) = object : ColumnInfo<Source, String>(name) {
+            override fun valueOf(item: Source): String = value(item)
+        }
+
+        private fun action(text: String, icon: javax.swing.Icon, enabled: () -> Boolean = { true }, run: () -> Unit) =
+            object : AnAction(text, null, icon) {
+                override fun actionPerformed(e: AnActionEvent) = run()
+                override fun update(e: AnActionEvent) {
+                    e.presentation.isEnabled = enabled()
+                }
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            }
+    }
+}

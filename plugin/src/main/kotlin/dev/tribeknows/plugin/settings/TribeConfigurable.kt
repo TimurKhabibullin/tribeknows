@@ -12,12 +12,15 @@ import com.intellij.openapi.application.asContextElement
 import com.intellij.ui.SimpleListCellRenderer
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBPasswordField
+import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.JBTextField
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.util.ui.UIUtil
 import dev.tribeknows.plugin.TribeBundle
 import dev.tribeknows.plugin.core.TribeCoreService
+import dev.tribeknows.protocol.EmbeddingProviderKind
+import dev.tribeknows.protocol.EmbeddingSettings
 import dev.tribeknows.protocol.ModelSettings
 import dev.tribeknows.protocol.ProviderKind
 import dev.tribeknows.protocol.ProviderTestRequest
@@ -46,6 +49,18 @@ class TribeConfigurable : BoundConfigurable("TribeKnows") {
     private val testResult = JBLabel()
     private val keyFields: Map<ProviderKind, JBPasswordField> = TribeSecrets.KEYED.associateWith { JBPasswordField() }
 
+    private val embeddingProviderBox = JComboBox(DefaultComboBoxModel(EmbeddingProviderKind.entries.toTypedArray())).apply {
+        renderer = SimpleListCellRenderer.create("") { embeddingProviderName(it) }
+    }
+    private val embeddingModelField = JBTextField()
+    private val embeddingUrlField = JBTextField()
+    private val embeddingNote = JBLabel()
+    private val mcpCommand = JBTextArea(3, 60).apply {
+        isEditable = false
+        lineWrap = true
+        font = java.awt.Font(java.awt.Font.MONOSPACED, java.awt.Font.PLAIN, font.size)
+    }
+
     /** Настройки и набор сохранённых ключей на момент загрузки — чтобы понять, что изменилось. */
     private var loaded: Settings = Settings()
     private var savedKeys: Set<ProviderKind> = emptySet()
@@ -55,6 +70,11 @@ class TribeConfigurable : BoundConfigurable("TribeKnows") {
 
     override fun createPanel(): DialogPanel {
         providerBox.addActionListener { updatePrivacyNote() }
+        embeddingProviderBox.addActionListener { onEmbeddingProviderChanged() }
+        embeddingModelField.document.addDocumentListener(object : com.intellij.ui.DocumentAdapter() {
+            override fun textChanged(e: javax.swing.event.DocumentEvent) = updateEmbeddingNote()
+        })
+        mcpCommand.text = McpConfig.claudeCodeCommand()
         return panel {
             group(TribeBundle.message("settings.group.chat")) {
                 row(TribeBundle.message("settings.provider")) { cell(providerBox) }
@@ -76,7 +96,68 @@ class TribeConfigurable : BoundConfigurable("TribeKnows") {
                 }
                 row { comment(TribeBundle.message("settings.keys.comment")) }
             }
+            group("Эмбеддинги (поиск по базе знаний)") {
+                row("Провайдер:") { cell(embeddingProviderBox) }
+                row("Модель:") {
+                    cell(embeddingModelField).align(AlignX.FILL)
+                        .comment("Встроенные: multilingual-e5-small (118 МБ, по умолчанию), multilingual-e5-base (279 МБ). Ollama: например bge-m3. OpenAI: text-embedding-3-small")
+                }
+                row("Адрес API:") { cell(embeddingUrlField).align(AlignX.FILL).comment("Для Ollama и OpenAI-совместимого сервера; пусто — адрес по умолчанию") }
+                row { cell(embeddingNote) }
+            }
+            group("Подключение внешних агентов (MCP)") {
+                row { comment("Команда добавляет TribeKnows в Claude Code. Для других агентов укажите ту же команду как MCP-сервер с транспортом stdio.") }
+                row { cell(mcpCommand).align(AlignX.FILL) }
+                row {
+                    button("Скопировать") {
+                        java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(mcpCommand.text), null)
+                    }
+                }
+            }
         }
+    }
+
+    private fun embeddingProviderName(kind: EmbeddingProviderKind) = when (kind) {
+        EmbeddingProviderKind.LOCAL -> "Встроенная модель (локально, без внешних сервисов)"
+        EmbeddingProviderKind.OLLAMA -> "Ollama (локально)"
+        EmbeddingProviderKind.OPENAI -> "OpenAI"
+        EmbeddingProviderKind.GEMINI -> "Google Gemini"
+        EmbeddingProviderKind.OPENAI_COMPATIBLE -> "OpenAI-совместимый сервер"
+    }
+
+    private fun onEmbeddingProviderChanged() {
+        if (!ready) return
+        val kind = embeddingProviderBox.selectedItem as EmbeddingProviderKind
+        // Подставляем разумную модель, если поле пустое или осталось от другого провайдера
+        val default = when (kind) {
+            EmbeddingProviderKind.LOCAL -> EmbeddingSettings.DEFAULT_LOCAL_MODEL
+            EmbeddingProviderKind.OLLAMA -> "bge-m3"
+            EmbeddingProviderKind.OPENAI -> "text-embedding-3-small"
+            EmbeddingProviderKind.GEMINI -> "gemini-embedding-001"
+            EmbeddingProviderKind.OPENAI_COMPATIBLE -> ""
+        }
+        if (kind != loaded.embeddings.provider || embeddingModelField.text.isBlank()) embeddingModelField.text = default
+        updateEmbeddingNote()
+    }
+
+    private fun formEmbeddings(): EmbeddingSettings = EmbeddingSettings(
+        provider = embeddingProviderBox.selectedItem as EmbeddingProviderKind,
+        model = embeddingModelField.text.trim().ifEmpty { EmbeddingSettings.DEFAULT_LOCAL_MODEL },
+        baseUrl = embeddingUrlField.text.trim().takeIf { it.isNotEmpty() },
+    )
+
+    private fun updateEmbeddingNote() {
+        val form = formEmbeddings()
+        val (text, warn) = when {
+            form.id != loaded.embeddings.id ->
+                "После сохранения индексы нужно пересобрать новой моделью (вкладка «Индексация»). До этого работает только полнотекстовый поиск." to true
+            form.provider == EmbeddingProviderKind.LOCAL -> "Модель скачивается один раз в ~/.tribe/models и работает без сети." to false
+            form.provider == EmbeddingProviderKind.OPENAI || form.provider == EmbeddingProviderKind.GEMINI ->
+                "Облачный провайдер: тексты документов и вопросов будут уходить на его серверы." to true
+            else -> "" to false
+        }
+        embeddingNote.text = text
+        embeddingNote.foreground = if (warn) UIUtil.getErrorForeground() else UIUtil.getContextHelpForeground()
     }
 
     private fun selectedProvider(): ProviderKind = providerBox.selectedItem as ProviderKind
@@ -102,7 +183,8 @@ class TribeConfigurable : BoundConfigurable("TribeKnows") {
     private fun typedKeys(): Map<ProviderKind, String> =
         keyFields.mapValues { String(it.value.password).trim() }.filterValues { it.isNotEmpty() }
 
-    override fun isModified(): Boolean = ready && (formModel() != loaded.chat || typedKeys().isNotEmpty())
+    override fun isModified(): Boolean =
+        ready && (formModel() != loaded.chat || typedKeys().isNotEmpty() || formEmbeddings() != loaded.embeddings)
 
     /**
      * Все обращения к ядру и хранилищу паролей идут в фоне: страница настроек открывается
@@ -124,6 +206,9 @@ class TribeConfigurable : BoundConfigurable("TribeKnows") {
         baseUrlField.isEnabled = value
         testButton?.isEnabled = value
         keyFields.values.forEach { it.isEnabled = value }
+        embeddingProviderBox.isEnabled = value
+        embeddingModelField.isEnabled = value
+        embeddingUrlField.isEnabled = value
     }
 
     override fun reset() {
@@ -159,6 +244,10 @@ class TribeConfigurable : BoundConfigurable("TribeKnows") {
             field.emptyText.text = TribeBundle.message(if (kind in savedKeys) "settings.key.saved" else "settings.key.empty")
         }
         updatePrivacyNote()
+        embeddingProviderBox.selectedItem = loaded.embeddings.provider
+        embeddingModelField.text = loaded.embeddings.model
+        embeddingUrlField.text = loaded.embeddings.baseUrl.orEmpty()
+        updateEmbeddingNote()
     }
 
     private fun validated(): ModelSettings {
@@ -173,7 +262,7 @@ class TribeConfigurable : BoundConfigurable("TribeKnows") {
         val model = validated()
         val keys = typedKeys()
         val previous = loaded
-        val updated = loaded.copy(chat = model)
+        val updated = loaded.copy(chat = model, embeddings = formEmbeddings())
         // Форма считается сохранённой сразу; если запись в ядро не удастся, покажем ошибку и вернём прежнее состояние
         loaded = updated
         savedKeys = savedKeys + keys.keys

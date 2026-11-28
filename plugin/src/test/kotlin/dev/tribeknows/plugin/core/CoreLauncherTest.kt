@@ -66,7 +66,9 @@ class CoreLauncherTest {
 
         val events = mutableListOf<ChatEvent>()
         client.chat(ChatRequest(listOf(ChatMessage(ChatRole.USER, "привет")))) { events += it }
-        assertIs<ChatEvent.Error>(events.single())
+        // Сначала номер диалога в истории, затем ошибка подключения к модели
+        assertIs<ChatEvent.Started>(events.first())
+        assertIs<ChatEvent.Error>(events.last())
 
         assertFalse(client.testProvider(ProviderTestRequest(model)).ok)
     }

@@ -93,7 +93,7 @@ class ChatService(
 
         val messages = trimHistory(request.messages.dropLast(1)) + ChatMessage(ChatRole.USER, Prompts.groundedUser(question, fragments))
         val answer = StringBuilder()
-        stream(LlmRequest(model, key(model), messages, Prompts.GROUNDED_SYSTEM), answer, request, model, beforeDone = {
+        stream(LlmRequest(model, key(model), messages, Prompts.groundedSystem(question)), answer, request, model, beforeDone = {
             val (citations, invalid) = citations(answer.toString(), fragments)
             emit(ChatEvent.Citations(citations, invalid))
             chatId?.let { history?.append(it, ChatRole.ASSISTANT, answer.toString(), citations) }
@@ -153,7 +153,7 @@ class ChatService(
         gateway.test(model, apiKey?.takeIf { it.isNotBlank() } ?: secrets.apiKey(model.provider))
 
     companion object {
-        const val FRAGMENTS = 8
+        const val FRAGMENTS = 6
         const val MAX_CONTEXT_CHARS = 14_000
         const val MAX_HISTORY = 8
         const val MIN_TERM_COVERAGE = 0.5

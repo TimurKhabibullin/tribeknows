@@ -1,44 +1,66 @@
 package dev.tribeknows.plugin.ui
 
+import com.intellij.icons.AllIcons
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.guessProjectDir
+import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.ui.popup.PopupStep
+import com.intellij.openapi.ui.popup.util.BaseListPopupStep
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.JBColor
+import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
+import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.util.ui.HTMLEditorKitBuilder
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
 import dev.tribeknows.plugin.TribeBundle
 import dev.tribeknows.plugin.core.TribeCoreService
 import dev.tribeknows.protocol.ChatEvent
 import dev.tribeknows.protocol.ChatMessage
 import dev.tribeknows.protocol.ChatRequest
 import dev.tribeknows.protocol.ChatRole
+import dev.tribeknows.protocol.Citation
+import dev.tribeknows.protocol.CoreEvent
+import dev.tribeknows.protocol.ScopeKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
+import java.awt.FlowLayout
 import java.awt.event.KeyAdapter
 import java.awt.event.KeyEvent
-import javax.swing.BoxLayout
 import javax.swing.JButton
+import javax.swing.JEditorPane
 import javax.swing.JPanel
+import javax.swing.SwingUtilities
+import javax.swing.Timer
+import javax.swing.event.HyperlinkEvent
 
 /**
- * Чат этапа 0: текстовая лента и поле ввода. Вопрос уходит модели без поиска по базе знаний.
- * Отрисовка Markdown и ссылки на источники появятся на этапе 1.
+ * Чат. С выбранной областью ответ строится по базе знаний со ссылками на источники,
+ * без неё — обычный диалог с моделью.
  */
-class ChatPanel(private val scope: CoroutineScope, parent: Disposable) : JPanel(BorderLayout()), Disposable {
-    private val transcript = JBTextArea().apply {
-        isEditable = false
-        lineWrap = true
-        wrapStyleWord = true
-        border = JBUI.Borders.empty(8)
-        emptyText.text = TribeBundle.message("chat.stage0.note")
-    }
+class ChatPanel(
+    private val project: Project,
+    private val scope: CoroutineScope,
+    parent: Disposable,
+) : JPanel(BorderLayout()), Disposable {
+    private val messagesPanel = JPanel(VerticalLayout(JBUI.scale(10))).apply { border = JBUI.Borders.empty(8) }
+    private val scroll = JBScrollPane(messagesPanel).apply { border = JBUI.Borders.empty() }
+    private val scopeBox = ComboBox<ScopeItem>().apply { renderer = com.intellij.ui.SimpleListCellRenderer.create("") { it.label } }
+    private val statusLabel = JBLabel().apply { foreground = UIUtil.getContextHelpForeground() }
     private val input = JBTextArea(3, 0).apply {
         lineWrap = true
         wrapStyleWord = true
@@ -47,24 +69,33 @@ class ChatPanel(private val scope: CoroutineScope, parent: Disposable) : JPanel(
     }
     private val sendButton = JButton(TribeBundle.message("chat.send"))
     private val stopButton = JButton(TribeBundle.message("chat.stop")).apply { isEnabled = false }
-    private val clearButton = JButton(TribeBundle.message("chat.clear"))
+    private val newChatButton = JButton(AllIcons.General.Add).apply { toolTipText = "Новый диалог" }
+    private val historyButton = JButton(AllIcons.Vcs.History).apply { toolTipText = "История диалогов" }
 
     private val history = mutableListOf<ChatMessage>()
+    private var chatId: String? = null
     private var running: Job? = null
+    private var loadingScopes = false
 
     init {
         Disposer.register(parent, this)
-        add(JBScrollPane(transcript), BorderLayout.CENTER)
+        val top = JPanel(BorderLayout()).apply {
+            border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(4))
+            add(JBLabel("Область: "), BorderLayout.WEST)
+            add(scopeBox, BorderLayout.CENTER)
+            add(JPanel(FlowLayout(FlowLayout.RIGHT, 2, 0)).apply { add(newChatButton); add(historyButton) }, BorderLayout.EAST)
+        }
+        add(top, BorderLayout.NORTH)
+        add(scroll, BorderLayout.CENTER)
 
-        val buttons = JPanel().apply {
-            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+        val buttons = JPanel(VerticalLayout(JBUI.scale(4))).apply {
             border = JBUI.Borders.empty(4)
             add(sendButton)
             add(stopButton)
-            add(clearButton)
         }
         val bottom = JPanel(BorderLayout()).apply {
             border = JBUI.Borders.customLineTop(JBColor.border())
+            add(statusLabel.apply { border = JBUI.Borders.empty(2, 8) }, BorderLayout.NORTH)
             add(JBScrollPane(input), BorderLayout.CENTER)
             add(buttons, BorderLayout.EAST)
         }
@@ -72,7 +103,13 @@ class ChatPanel(private val scope: CoroutineScope, parent: Disposable) : JPanel(
 
         sendButton.addActionListener { send() }
         stopButton.addActionListener { running?.cancel() }
-        clearButton.addActionListener { clear() }
+        newChatButton.addActionListener { newChat() }
+        historyButton.addActionListener { showHistory() }
+        scopeBox.addActionListener {
+            if (loadingScopes) return@addActionListener
+            (scopeBox.selectedItem as? ScopeItem)?.let { remember(it) }
+            newChat()
+        }
         input.addKeyListener(object : KeyAdapter() {
             override fun keyPressed(e: KeyEvent) {
                 if (e.keyCode == KeyEvent.VK_ENTER && !e.isShiftDown) {
@@ -84,27 +121,95 @@ class ChatPanel(private val scope: CoroutineScope, parent: Disposable) : JPanel(
                 }
             }
         })
+
+        showHint()
+        reloadScopes()
+        scope.launch {
+            TribeCoreService.getInstance().events.collect { e ->
+                if (e is CoreEvent.RegistryChanged) withContext(Dispatchers.EDT) { reloadScopes() }
+            }
+        }
     }
 
-    private fun clear() {
+    // ---------- Области ----------
+
+    private fun scopeKey() = "tribeknows.chat.scope"
+
+    private fun remember(item: ScopeItem) {
+        PropertiesComponent.getInstance(project).setValue(scopeKey(), item.scope?.toString() ?: "none")
+    }
+
+    /** Область по умолчанию: сохранённая, иначе сервис открытого файла или проекта IDE (FR-1.4), иначе без базы. */
+    private fun reloadScopes() {
+        val basePath = FileEditorManager.getInstance(project).selectedFiles.firstOrNull()?.path ?: project.guessProjectDir()?.path
+        scope.coreThen(project, "TribeKnows: области", { c ->
+            val items = listOf(ScopeItem.NONE) + ScopeItem.all(c)
+            val resolved = basePath?.let { runCatching { c.resolveService(it) }.getOrNull() }
+            items to resolved
+        }) { (items, resolved) ->
+            val current = (scopeBox.selectedItem as? ScopeItem)?.scope
+            val saved = PropertiesComponent.getInstance(project).getValue(scopeKey())
+            val pick = items.firstOrNull { current != null && it.scope == current }
+                ?: items.firstOrNull { saved != null && it.scope?.toString() == saved }
+                ?: items.firstOrNull { resolved != null && it.scope?.kind == ScopeKind.SERVICE && it.scope.id == resolved.id }
+                ?: if (saved == "none") ScopeItem.NONE else items.getOrNull(1) ?: ScopeItem.NONE
+            loadingScopes = true
+            try {
+                scopeBox.removeAllItems()
+                items.forEach { scopeBox.addItem(it) }
+                scopeBox.selectedItem = pick
+            } finally {
+                loadingScopes = false
+            }
+        }
+    }
+
+    private fun selectedScope(): ScopeItem = scopeBox.selectedItem as? ScopeItem ?: ScopeItem.NONE
+
+    // ---------- Диалог ----------
+
+    private fun newChat() {
         if (running != null) return
         history.clear()
-        transcript.text = ""
+        chatId = null
+        messagesPanel.removeAll()
+        showHint()
+        statusLabel.text = ""
+        messagesPanel.revalidate()
+        messagesPanel.repaint()
+    }
+
+    private fun showHint() {
+        val item = selectedScope()
+        val text = if (item.scope == null) "Вопрос уйдёт модели без поиска по базе знаний."
+        else "Ответ будет построен по документам области «${item.label}» со ссылками на источники."
+        messagesPanel.add(JBLabel(text).apply { foreground = UIUtil.getContextHelpForeground() })
     }
 
     private fun send() {
         val question = input.text.trim()
         if (question.isEmpty() || running != null) return
         input.text = ""
+        if (history.isEmpty()) messagesPanel.removeAll()
         history += ChatMessage(ChatRole.USER, question)
-        append("${TribeBundle.message("chat.you")}:\n$question\n\n${TribeBundle.message("chat.assistant")}:\n")
+        addMessage(ChatRole.USER).setMarkdown(question, emptyList())
+        val answerView = addMessage(ChatRole.ASSISTANT)
         setBusy(true)
 
-        val request = ChatRequest(history.toList())
+        val item = selectedScope()
+        val request = ChatRequest(
+            messages = history.toList(),
+            projectId = item.projectId,
+            serviceId = item.scope?.takeIf { it.kind == ScopeKind.SERVICE }?.id,
+            chatId = chatId,
+        )
         val answer = StringBuilder()
+        statusLabel.text = if (item.scope != null) "Поиск по базе знаний…" else "Ожидание ответа модели…"
         running = scope.launch {
             var failure: String? = null
             var stopped = false
+            var citations: List<Citation> = emptyList()
+            var invalid: List<Int> = emptyList()
             try {
                 val service = TribeCoreService.getInstance()
                 val client = service.client()
@@ -112,10 +217,18 @@ class ChatPanel(private val scope: CoroutineScope, parent: Disposable) : JPanel(
                     runInterruptible(Dispatchers.IO) {
                         client.chat(request) { event ->
                             when (event) {
+                                is ChatEvent.Started -> chatId = event.chatId
+                                is ChatEvent.Retrieved -> SwingUtilities.invokeLater {
+                                    statusLabel.text = if (event.fragments == 0) "В базе знаний не нашлось подходящих фрагментов"
+                                    else "Найдено фрагментов: ${event.fragments}. Модель пишет ответ…"
+                                }
                                 is ChatEvent.Delta -> {
-                                    answer.append(event.text)
-                                    // Событие приходит в фоновом потоке; порядок сохраняет очередь EDT
-                                    javax.swing.SwingUtilities.invokeLater { append(event.text) }
+                                    synchronized(answer) { answer.append(event.text) }
+                                    answerView.scheduleRender { synchronized(answer) { answer.toString() } }
+                                }
+                                is ChatEvent.Citations -> {
+                                    citations = event.citations
+                                    invalid = event.invalid
                                 }
                                 is ChatEvent.Error -> failure = event.message
                                 is ChatEvent.Done -> Unit
@@ -128,37 +241,149 @@ class ChatPanel(private val scope: CoroutineScope, parent: Disposable) : JPanel(
                     service.reportFailure(client, e)
                     throw e
                 }
-            } catch (e: CancellationException) {
+            } catch (_: CancellationException) {
                 stopped = true
             } catch (e: Exception) {
                 failure = e.message ?: e.javaClass.simpleName
             }
-            // Завершение показываем и после отмены, поэтому NonCancellable
-            withContext(Dispatchers.EDT + kotlinx.coroutines.NonCancellable) {
-                if (answer.isNotEmpty()) history += ChatMessage(ChatRole.ASSISTANT, answer.toString())
-                else history.removeLastOrNull() // вопрос без ответа не тащим в следующий запрос
-                failure?.let { append((if (answer.isEmpty()) "" else "\n") + TribeBundle.message("chat.error", it)) }
-                if (stopped) append((if (answer.isEmpty()) "" else " ") + TribeBundle.message("chat.stopped"))
-                append("\n\n")
+            withContext(Dispatchers.EDT + NonCancellable) {
+                val text = answer.toString()
+                if (text.isNotEmpty()) history += ChatMessage(ChatRole.ASSISTANT, text)
+                else history.removeLastOrNull()
+                val tail = buildString {
+                    if (stopped) append("\n\n_").append(TribeBundle.message("chat.stopped")).append("_")
+                    failure?.let { append("\n\n**").append(TribeBundle.message("chat.error", it)).append("**") }
+                }
+                answerView.setMarkdown(text + tail, citations, invalid)
+                statusLabel.text = ""
                 running = null
                 setBusy(false)
             }
         }
     }
 
+    private fun showHistory() {
+        val item = selectedScope()
+        scope.coreThen(project, "TribeKnows: история", { it.chats(item.projectId) }) { chats ->
+            if (chats.isEmpty()) {
+                notifyInfo(project, "TribeKnows", "История диалогов пуста")
+                return@coreThen
+            }
+            val step = object : BaseListPopupStep<dev.tribeknows.protocol.ChatSummary>("История диалогов", chats) {
+                override fun getTextFor(value: dev.tribeknows.protocol.ChatSummary) =
+                    value.title + "  ·  " + java.text.SimpleDateFormat("dd.MM HH:mm").format(java.util.Date(value.updatedAt))
+
+                override fun onChosen(selectedValue: dev.tribeknows.protocol.ChatSummary, finalChoice: Boolean): PopupStep<*>? {
+                    doFinalStep { openChat(selectedValue.id) }
+                    return FINAL_CHOICE
+                }
+            }
+            JBPopupFactory.getInstance().createListPopup(step).showUnderneathOf(historyButton)
+        }
+    }
+
+    private fun openChat(id: String) {
+        if (running != null) return
+        scope.coreThen(project, "TribeKnows: история", { it.chatHistory(id) }) { h ->
+            history.clear()
+            messagesPanel.removeAll()
+            chatId = h.chat.id
+            for (m in h.messages) {
+                history += ChatMessage(m.role, m.text)
+                addMessage(m.role).setMarkdown(m.text, m.citations)
+            }
+            messagesPanel.revalidate()
+        }
+    }
+
+    private fun addMessage(role: ChatRole): MessageView {
+        val view = MessageView(role)
+        messagesPanel.add(view)
+        messagesPanel.revalidate()
+        scrollToBottom()
+        return view
+    }
+
+    private fun scrollToBottom() = SwingUtilities.invokeLater {
+        val bar = scroll.verticalScrollBar
+        bar.value = bar.maximum
+    }
+
     private fun setBusy(busy: Boolean) {
         sendButton.isEnabled = !busy
-        clearButton.isEnabled = !busy
+        newChatButton.isEnabled = !busy
+        historyButton.isEnabled = !busy
+        scopeBox.isEnabled = !busy
         stopButton.isEnabled = busy
         if (!busy) input.requestFocusInWindow()
     }
 
-    private fun append(text: String) {
-        transcript.append(text)
-        transcript.caretPosition = transcript.document.length
-    }
-
     override fun dispose() {
         running?.cancel()
+    }
+
+    /** Одно сообщение: заголовок и HTML-текст. Пока идёт ответ, перерисовка не чаще раза в 100 мс. */
+    private inner class MessageView(private val role: ChatRole) : JPanel(BorderLayout()) {
+        private var citations: List<Citation> = emptyList()
+        private var pending: (() -> String)? = null
+        private val timer = Timer(100) { pending?.let { render(it(), false) }; pending = null }.apply { isRepeats = false }
+
+        private val pane = JEditorPane().apply {
+            isEditable = false
+            isOpaque = false
+            editorKit = HTMLEditorKitBuilder().withWordWrapViewFactory().build()
+            putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, true)
+            addHyperlinkListener { e ->
+                if (e.eventType != HyperlinkEvent.EventType.ACTIVATED) return@addHyperlinkListener
+                val desc = e.description.orEmpty()
+                if (desc.startsWith(MarkdownRenderer.CITE_SCHEME)) {
+                    val n = desc.removePrefix(MarkdownRenderer.CITE_SCHEME).toIntOrNull()
+                    citations.firstOrNull { it.number == n }?.let { SourceOpener.open(project, it.link) }
+                } else if (e.url != null) {
+                    com.intellij.ide.BrowserUtil.browse(e.url)
+                }
+            }
+        }
+
+        init {
+            isOpaque = false
+            val title = JBLabel(if (role == ChatRole.USER) TribeBundle.message("chat.you") else TribeBundle.message("chat.assistant")).apply {
+                font = font.deriveFont(java.awt.Font.BOLD)
+                icon = if (role == ChatRole.USER) AllIcons.General.User else AllIcons.Nodes.Plugin
+            }
+            add(title, BorderLayout.NORTH)
+            add(pane, BorderLayout.CENTER)
+        }
+
+        fun scheduleRender(text: () -> String) {
+            SwingUtilities.invokeLater {
+                pending = text
+                if (!timer.isRunning) timer.start()
+            }
+        }
+
+        fun setMarkdown(text: String, citations: List<Citation>, invalid: List<Int> = emptyList()) {
+            timer.stop()
+            pending = null
+            this.citations = citations
+            val sources = if (citations.isEmpty()) "" else buildString {
+                append("\n\n**Источники**\n\n")
+                citations.forEach { c ->
+                    append("- [\\[${c.number}\\]](${MarkdownRenderer.CITE_SCHEME}${c.number}) ")
+                    append(c.link.label().replace("[", "\\[").replace("]", "\\]"))
+                    c.link.serviceName?.let { append(" · сервис ").append(it) }
+                    append('\n')
+                }
+            }
+            val warning = if (invalid.isEmpty()) "" else "\n\n_Модель сослалась на несуществующие источники: ${invalid.joinToString()}. Проверьте эти утверждения._"
+            render(text + warning + sources, linkCitations = citations.isNotEmpty())
+        }
+
+        private fun render(markdown: String, linkCitations: Boolean) {
+            val body = MarkdownRenderer.toHtml(markdown, linkCitations)
+            pane.text = "<html><head><style>${MarkdownRenderer.css()}</style></head>$body</html>"
+            revalidate()
+            scrollToBottom()
+        }
     }
 }

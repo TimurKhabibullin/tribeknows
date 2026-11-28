@@ -15,12 +15,17 @@ import kotlinx.coroutines.CoroutineScope
 @Service(Service.Level.PROJECT)
 class TribeProjectScope(val scope: CoroutineScope)
 
-/** Окно инструмента. На этапе 0 — одна вкладка «Чат»; «База знаний» и «Индексация» добавятся позже. */
+/** Окно инструмента (FR-10.1): вкладки «Чат», «База знаний», «Индексация». */
 class TribeToolWindowFactory : ToolWindowFactory, DumbAware {
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
-        val chat = ChatPanel(project.service<TribeProjectScope>().scope, toolWindow.disposable)
-        val content = ContentFactory.getInstance().createContent(chat, TribeBundle.message("chat.tab"), false)
-        toolWindow.contentManager.addContent(content)
+        val scope = project.service<TribeProjectScope>().scope
+        val factory = ContentFactory.getInstance()
+        val chat = ChatPanel(project, scope, toolWindow.disposable)
+        toolWindow.contentManager.addContent(factory.createContent(chat, TribeBundle.message("chat.tab"), false))
+        val knowledge = KnowledgePanel(project, scope, toolWindow.disposable)
+        toolWindow.contentManager.addContent(factory.createContent(knowledge, "База знаний", false))
+        val indexing = IndexingPanel(project, scope, toolWindow.disposable)
+        toolWindow.contentManager.addContent(factory.createContent(indexing, "Индексация", false))
         TribeCoreService.getInstance().ensureStartedAsync()
     }
 

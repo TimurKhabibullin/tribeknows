@@ -202,7 +202,7 @@ class IngestionTest {
 
         // Модели переданы пронумерованные фрагменты и правила цитирования
         val sent = f.gateway.requests.last()
-        assertTrue("[1]" in sent.messages.last().text && "Вопрос: Сколько длится возврат платежа?" in sent.messages.last().text)
+        assertTrue("[1]" in sent.messages.last().text && "Ответь на вопрос по фрагментам выше: Сколько длится возврат платежа?" in sent.messages.last().text)
         assertTrue("квадратных скобках" in sent.system!!)
 
         val history = assertNotNull(e.history.history(started.chatId))
@@ -237,6 +237,6 @@ class IngestionTest {
         ), projectId = project.id)).toList()
         val rewrite = f.gateway.requests[f.gateway.requests.size - 2]
         assertTrue("Последний вопрос: А как его отменить?" in rewrite.messages.single().text)
-        assertTrue("Вопрос: А как его отменить?" in f.gateway.requests.last().messages.last().text)
+        assertTrue("фрагментам выше: А как его отменить?" in f.gateway.requests.last().messages.last().text)
     }
 }

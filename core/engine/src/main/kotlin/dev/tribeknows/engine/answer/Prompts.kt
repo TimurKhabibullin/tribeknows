@@ -14,27 +14,41 @@ object Prompts {
         "Ты TribeKnows — помощник разработчика внутри IntelliJ IDEA. " +
             "Отвечай кратко и по делу, на языке вопроса. Код оформляй блоками Markdown."
 
-    val GROUNDED_SYSTEM = """
+    /** Инструкция на языке вопроса: маленькие модели отвечают на языке инструкции, а не вопроса. */
+    fun groundedSystem(question: String): String = if (isRussian(question)) """
         Ты TribeKnows — помощник разработчика. Отвечай только по пронумерованным фрагментам из базы знаний проекта.
 
         Правила:
-        1. Каждое утверждение подкрепляй номером фрагмента в квадратных скобках сразу после утверждения: [1] или [2][3].
-        2. Используй только номера фрагментов, которые тебе даны. Не придумывай номера и источники.
+        1. Каждое утверждение подкрепляй номером фрагмента в квадратных скобках сразу после утверждения: [1] или [2][3]. Не перечисляй номера в начале ответа.
+        2. Указывай только те фрагменты, из которых взято утверждение. Используй только данные тебе номера, не придумывай источники.
         3. Если во фрагментах нет ответа, прямо скажи, что в базе знаний этого нет, и не додумывай. Общие знания не выдавай за данные проекта.
-        4. Отвечай на языке вопроса. Кратко и по делу; код оформляй блоками Markdown.
+        4. Отвечай по-русски, кратко и по делу; код оформляй блоками Markdown.
+    """.trimIndent() else """
+        You are TribeKnows, a developer assistant. Answer only from the numbered fragments of the project knowledge base.
+
+        Rules:
+        1. Support every statement with the fragment number in square brackets right after it: [1] or [2][3]. Do not list numbers at the start of the answer.
+        2. Cite only the fragments the statement comes from. Use only the numbers given to you; never invent sources.
+        3. If the fragments do not contain the answer, say plainly that the knowledge base does not have it, and do not guess. Do not present general knowledge as project facts.
+        4. Answer in English, briefly and to the point; format code as Markdown blocks.
     """.trimIndent()
 
     fun groundedUser(question: String, hits: List<SearchHit>): String = buildString {
-        appendLine("Фрагменты из базы знаний:")
+        val ru = isRussian(question)
+        appendLine(if (ru) "Фрагменты из базы знаний:" else "Knowledge base fragments:")
         appendLine()
         hits.forEachIndexed { i, h ->
             append("[").append(i + 1).append("] ").append(h.link.label())
-            h.link.serviceName?.let { append(" (сервис ").append(it).append(")") }
+            h.link.serviceName?.let { append(if (ru) " (сервис " else " (service ").append(it).append(")") }
             appendLine()
             appendLine(h.text.trim())
             appendLine()
         }
-        appendLine("Вопрос: $question")
+        // Вопрос и главное правило — в конце: небольшие модели сильнее всего слушаются последних строк запроса
+        appendLine(
+            if (ru) "Ответь на вопрос по фрагментам выше: $question\nПосле каждого утверждения поставь номер фрагмента, из которого оно взято, например [2]."
+            else "Answer the question using the fragments above: $question\nAfter each statement put the number of the fragment it comes from, for example [2].",
+        )
     }
 
     fun rewriteSystem(): String =

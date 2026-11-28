@@ -22,4 +22,15 @@
         <notificationGroup id="TribeKnows" displayType="BALLOON"/>
         <postStartupActivity implementation="dev.tribeknows.plugin.core.TribeStartupActivity"/>
     </extensions>
+
+    <actions>
+        <action id="TribeKnows.AddToKnowledgeBase"
+                class="dev.tribeknows.plugin.actions.AddToKnowledgeBaseAction"
+                text="Добавить в базу знаний TribeKnows"
+                description="Загрузить выбранные документы в базу знаний проекта"
+                icon="/icons/tribe.svg">
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+            <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
+        </action>
+    </actions>
 </idea-plugin>
