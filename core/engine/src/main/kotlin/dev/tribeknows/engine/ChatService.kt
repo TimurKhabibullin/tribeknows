@@ -77,9 +77,7 @@ class ChatService(
         val standalone = standaloneQuestion(request, model, question)
         val result = search.search(standalone, scopes, limit = FRAGMENTS)
         val threshold = relevanceThreshold(settings.get().embeddings.id)
-        // Найденное считается относящимся к вопросу, если близко по смыслу или содержит большую часть его слов
-        val relevant = if ((result.bestSimilarity ?: 0.0) >= threshold) result.hits
-        else result.hits.filter { (it.termCoverage ?: 0.0) >= MIN_TERM_COVERAGE }
+        val relevant = relevantHits(result, threshold)
 
         if (relevant.isEmpty()) {
             // Отказ до вызова модели: ничего похожего не найдено (FR-6.2)
@@ -161,6 +159,11 @@ class ChatService(
         const val MIN_TERM_COVERAGE = 0.5
         private val CITATION = Regex("""\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)]""")
 
+        /** Найденное считается относящимся к вопросу, если близко по смыслу или содержит большую часть его слов. */
+        fun relevantHits(result: dev.tribeknows.engine.search.SearchResult, threshold: Double): List<SearchHit> =
+            if ((result.bestSimilarity ?: 0.0) >= threshold) result.hits
+            else result.hits.filter { (it.termCoverage ?: 0.0) >= MIN_TERM_COVERAGE }
+
         /** Номера источников из ответа: существующие превращаются в ссылки, остальные отмечаются как неверные. */
         fun citations(answer: String, fragments: List<SearchHit>): Pair<List<Citation>, List<Int>> {
             val numbers = CITATION.findAll(answer).flatMap { m -> m.groupValues[1].split(',', ';').mapNotNull { it.trim().toIntOrNull() } }.distinct().toList()
@@ -168,9 +171,15 @@ class ChatService(
             return valid.map { Citation(it, fragments[it - 1].link) } to numbers.filterNot { it in 1..fragments.size }
         }
 
-        /** У моделей e5 близость даже несвязанных текстов высокая, поэтому порог выше. */
+        /**
+         * У моделей e5 близость даже несвязанных текстов высокая, поэтому порог выше.
+         * Значения подобраны на стенде eval так, чтобы вопросы из базы не отклонялись (docs/adr/0007).
+         * Вопросы вне базы, прошедшие порог, отсекает инструкция модели — второй уровень защиты.
+         */
         fun defaultThreshold(modelId: String): Double = when {
-            "e5" in modelId -> 0.80
+            modelId.endsWith("multilingual-e5-small") -> 0.78
+            modelId.endsWith("multilingual-e5-base") -> 0.77
+            "e5" in modelId -> 0.78
             else -> 0.35
         }
     }

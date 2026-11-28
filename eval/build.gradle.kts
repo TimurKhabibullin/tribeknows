@@ -1,8 +1,23 @@
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    application
 }
 
-// Стенд оценки качества поиска и ответов. Наполняется на этапе 1.
+// Стенд оценки качества поиска (задача 1.10). Запуск:
+//   ./gradlew :eval:run --args="multilingual-e5-small multilingual-e5-base"
+// Встроенные модели скачиваются в ~/.tribe/models (тот же каталог, что у ядра).
 dependencies {
-    implementation(libs.kotlin.stdlib)
+    implementation(project(":core:engine"))
+    implementation(libs.logback)
+}
+
+application {
+    mainClass.set("dev.tribeknows.eval.EvalKt")
+    applicationDefaultJvmArgs = listOf("-Xmx3g")
+}
+
+tasks.named<JavaExec>("run") {
+    workingDir = rootProject.projectDir
+    systemProperty("tribe.eval.data", rootProject.file("testdata/eval").absolutePath)
+    systemProperty("tribe.eval.out", layout.buildDirectory.dir("eval").get().asFile.absolutePath)
 }

@@ -31,6 +31,8 @@ class SearchService(
     private val registry: Registry,
     private val indexes: IndexManager,
     private val embeddings: EmbeddingService,
+    /** Вес полнотекстового списка в объединении рангов относительно векторного. */
+    private val textWeight: Double = TEXT_WEIGHT,
 ) {
     private val log = LoggerFactory.getLogger(SearchService::class.java)
 
@@ -64,6 +66,9 @@ class SearchService(
                 .getOrNull()
         } else null
 
+        val queryTerms = Analyzers.terms(query)
+        val identifiers = identifiers(query)
+
         data class Candidate(val ws: WeightedScope, val chunk: StoredChunk, var score: Double, var vectorRank: Int?, var textRank: Int?, var similarity: Double?)
 
         val candidates = LinkedHashMap<String, Candidate>()
@@ -82,13 +87,15 @@ class SearchService(
             }
             index.searchText(query, CANDIDATES).forEachIndexed { rank, c ->
                 val cand = candidates.getOrPut(c.chunkId) { Candidate(ws, c, 0.0, null, null, null) }
-                cand.score += ws.weight / (RRF_K + rank + 1)
+                // Совпадение по одному-двум общим словам не должно перебивать точный результат по смыслу:
+                // вклад полнотекстового списка растёт с долей совпавших значимых слов запроса
+                val coverage = coverage(queryTerms, c.headingPath.joinToString(" ") + " " + c.text, identifiers)
+                cand.score += textWeight * coverage * coverage * ws.weight / (RRF_K + rank + 1)
                 cand.textRank = rank + 1
             }
         }
 
         val ranked = candidates.values.sortedByDescending { it.score }.take(limit * 2)
-        val queryTerms = Analyzers.terms(query)
         // Соседние фрагменты одного источника склеиваются: модель получает связный текст
         val used = HashSet<String>()
         val hits = ArrayList<SearchHit>()
@@ -121,18 +128,30 @@ class SearchService(
                 score = cand.score,
                 vectorRank = cand.vectorRank,
                 textRank = cand.textRank,
-                termCoverage = if (queryTerms.isEmpty()) 0.0
-                else Analyzers.terms(group.joinToString(" ") { it.chunk.headingPath.joinToString(" ") + " " + it.chunk.text }).let { t ->
-                    // Совпадение по любой из морфологий: русской или английской
-                    val ru = queryTerms.filter { it.startsWith(Analyzers.TEXT_RU) }
-                    val en = queryTerms.filter { it.startsWith(Analyzers.TEXT_EN) }
-                    maxOf(fraction(ru, t), fraction(en, t))
-                },
+                termCoverage = coverage(queryTerms, group.joinToString(" ") { it.chunk.headingPath.joinToString(" ") + " " + it.chunk.text }, identifiers),
             )
             if (hits.size >= limit) break
         }
         return SearchResult(hits, best, scopes)
     }
+
+    /**
+     * Доля значимых слов запроса во фрагменте — по лучшей из морфологий, русской или английской.
+     * Точный идентификатор из запроса (`OrderService`, `payments.refund-completed`) во фрагменте — полное совпадение.
+     */
+    private fun coverage(queryTerms: Set<String>, text: String, identifiers: List<String>): Double {
+        if (identifiers.any { text.contains(it, ignoreCase = true) }) return 1.0
+        if (queryTerms.isEmpty()) return 0.0
+        val t = Analyzers.terms(text)
+        return maxOf(fraction(queryTerms.filter { it.startsWith(Analyzers.TEXT_RU) }, t), fraction(queryTerms.filter { it.startsWith(Analyzers.TEXT_EN) }, t))
+    }
+
+    /** Похожие на идентификаторы слова запроса: с точкой, подчёркиванием, дефисом между латинскими буквами или «верблюжьим» регистром. */
+    private fun identifiers(query: String): List<String> =
+        query.split(Regex("[\\s,;:!?()«»\"']+")).map { it.trim('.') }.filter { w ->
+            w.length >= 4 && w.any { it in 'a'..'z' || it in 'A'..'Z' } &&
+                (w.contains('.') || w.contains('_') || Regex("[a-z][A-Z]").containsMatchIn(w) || Regex("[A-Za-z]-[A-Za-z]").containsMatchIn(w))
+        }
 
     private fun fraction(query: List<String>, chunk: Set<String>): Double =
         if (query.isEmpty()) 0.0 else query.count { it in chunk }.toDouble() / query.size
@@ -144,5 +163,7 @@ class SearchService(
         const val RRF_K = 60
         const val CANDIDATES = 30
         const val PROJECT_WEIGHT = 0.9
+        /** Подобран на стенде eval: лучший компромисс для e5-small и e5-base (docs/adr/0007). */
+        const val TEXT_WEIGHT = 0.5
     }
 }

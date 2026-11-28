@@ -1,0 +1,11 @@
+Feature flags at Shop
+
+Flags are managed in Unleash. Each flag has an owner team and an expiry date; the platform bot opens a Jira ticket for the owner one week before the expiry date.
+
+Naming: flags are named <service>.<feature>, for example catalog.new-search-ranking. Use kebab-case for the feature part.
+
+Gradual rollout: start with internal employees, then 5% of customers, 25%, and finally 100%. Each step must stay for at least 24 hours while the owners watch the error rate and business metrics.
+
+Kill switch: every flag that guards a call to an external provider must be usable as a kill switch. Turning such a flag off must restore the previous behaviour without a deployment.
+
+Cleanup: remove the flag and the old code path within two releases after reaching 100%. Stale flags are reported in the weekly platform review.

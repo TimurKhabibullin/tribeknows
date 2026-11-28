@@ -1,0 +1,47 @@
+# вопрос	ожидаемый файл	фраза, которая должна быть во фрагменте
+Из каких сервисов состоит платформа?	architecture.md	notifications
+В какой статус переходит заказ после оплаты?	architecture.md	PAID
+Из каких статусов можно отменить заказ?	architecture.md	NEW и PAID
+Какой сервис проверяет JWT-токены?	architecture.md	Keycloak
+Можно ли сервису читать таблицы другого сервиса?	architecture.md	чужие таблицы
+How are reports built from service data?	architecture.md	ClickHouse
+Сколько действует платёжная сессия?	payments.html	20 минут
+Как проверяется подпись вебхука от платёжного шлюза?	payments.html	HMAC-SHA256
+Когда разрешён частичный возврат?	payments.html	DELIVERED
+Что будет при повторном запросе с тем же Idempotency-Key?	payments.html	сохранённый ответ
+What is the PayFlow fee for card payments?	payments.html	1,8%
+Возвращается ли комиссия при возврате платежа?	payments.html	не возвращается
+Как называть топики Kafka?	kafka-conventions.md	нижнем регистре
+Можно ли удалить поле из схемы сообщения?	kafka-conventions.md	суффиксом версии
+What is used as the Kafka message key?	kafka-conventions.md	orderId
+Сколько хранятся сообщения в DLQ?	kafka-conventions.md	30 дней
+Зачем нужен транзакционный outbox?	kafka-conventions.md	outbox
+Сколько раз потребитель повторяет обработку сообщения?	kafka-conventions.md	три раза
+When are releases cut?	deployment.md	Tuesday
+Можно ли деплоить в продакшен в пятницу?	deployment.md	Friday
+Which health probes must a service define?	deployment.md	liveness
+Когда откатывать релиз?	deployment.md	helm rollback
+Где хранятся секреты приложений?	deployment.md	Vault
+How should a column be renamed?	migrations.html	three releases
+Как создавать индекс на большой таблице?	migrations.html	CONCURRENTLY
+How long may a migration hold an exclusive lock?	migrations.html	2 seconds
+Как тестируются миграции?	migrations.html	Testcontainers
+Кому выдаётся доступ к продакшен-базам?	security-policy.md	Teleport
+Можно ли писать телефон клиента в логи?	security-policy.md	маска
+Что делать, если секрет попал в Git?	security-policy.md	перевыпускают
+Which CVSS score blocks a merge?	security-policy.md	7.0
+Что нужно установить для разработки?	onboarding.md	JDK 21
+Как поднять сервисы локально?	onboarding.md	make up
+Сколько длится испытательный срок?	onboarding.md	три месяца
+How long did the checkout outage last in March?	postmortem-2026-03.md	47 minutes
+Почему упал checkout 14 марта?	postmortem-2026-03.md	connection pool
+Как постепенно включать фича-флаг?	feature-flags.txt	5%
+What is a kill switch flag?	feature-flags.txt	kill switch
+Кому эскалируется инцидент SEV-1?	oncall.pdf	техническому директору
+Через какую очередь уходят недоставленные уведомления?	notifications.docx	notifications.dlq
+Что делает утилита dlq-replay?	kafka-conventions.md	dlq-replay
+Кто выставляет заголовок X-User-Id?	architecture.md	X-User-Id
+Кто публикует payments.payment-completed?	architecture.md	payments.payment-completed
+What is V42__add_order_comment.sql?	migrations.html	V42__add_order_comment.sql
+catalog.new-search-ranking	feature-flags.txt	catalog.new-search-ranking
+maxSurge	deployment.md	maxSurge

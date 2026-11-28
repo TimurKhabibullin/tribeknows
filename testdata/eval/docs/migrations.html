@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Database Migrations</title></head>
+<body>
+<header><a href="/">Engineering Handbook</a></header>
+<article>
+<h1>Database Migrations</h1>
+<p>All schema changes go through Flyway migrations stored in <code>src/main/resources/db/migration</code>. Migration files are named <code>V&lt;version&gt;__&lt;description&gt;.sql</code>, for example <code>V42__add_order_comment.sql</code>.</p>
+<h2>Backward compatibility</h2>
+<p>Every migration must be compatible with the previous release of the service, because during a rolling update both versions run at the same time. Renaming a column is therefore done in three releases: add the new column and write to both, migrate the reads, then drop the old column.</p>
+<h2>Large tables</h2>
+<p>Creating an index on a table with more than one million rows must use <code>CREATE INDEX CONCURRENTLY</code>, and such a migration must be marked as non-transactional. Data backfills on large tables are done in batches of 10,000 rows by a separate job, not inside a migration.</p>
+<h2>Review</h2>
+<p>Each migration needs an approval from a database reviewer from the platform team. The reviewer checks lock duration: no migration may hold an exclusive lock on a production table for more than 2 seconds.</p>
+<h2>Testing</h2>
+<p>Integration tests start PostgreSQL 16 in Testcontainers and apply all migrations from scratch, so a broken migration fails the build before it reaches staging.</p>
+</article>
+<footer>Platform team</footer>
+</body></html>

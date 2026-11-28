@@ -1,6 +1,29 @@
 package dev.tribeknows.plugin.core
 
+import dev.tribeknows.protocol.AddSourcesRequest
+import dev.tribeknows.protocol.AddSourcesResponse
 import dev.tribeknows.protocol.ApiPaths
+import dev.tribeknows.protocol.ChatHistory
+import dev.tribeknows.protocol.ChatSummary
+import dev.tribeknows.protocol.CoreEvent
+import dev.tribeknows.protocol.CreateProjectRequest
+import dev.tribeknows.protocol.CreateServiceRequest
+import dev.tribeknows.protocol.DiscoverRequest
+import dev.tribeknows.protocol.DiscoverResponse
+import dev.tribeknows.protocol.IndexInfo
+import dev.tribeknows.protocol.KnowledgePaths
+import dev.tribeknows.protocol.MoveSourceRequest
+import dev.tribeknows.protocol.Project
+import dev.tribeknows.protocol.QueueState
+import dev.tribeknows.protocol.RebuildRequest
+import dev.tribeknows.protocol.RenameProjectRequest
+import dev.tribeknows.protocol.Scope
+import dev.tribeknows.protocol.ScopeKind
+import dev.tribeknows.protocol.SearchRequest
+import dev.tribeknows.protocol.SearchResponse
+import dev.tribeknows.protocol.Service
+import dev.tribeknows.protocol.Source
+import kotlinx.serialization.builtins.ListSerializer
 import dev.tribeknows.protocol.ChatEvent
 import dev.tribeknows.protocol.ChatRequest
 import dev.tribeknows.protocol.CoreDescriptor
@@ -82,6 +105,103 @@ class CoreClient(val descriptor: CoreDescriptor) {
         }
     }
 
+    // ---------- База знаний ----------
+
+    fun projects(): List<Project> = decode(ListSerializer(Project.serializer()), send(get(KnowledgePaths.PROJECTS, DEFAULT_TIMEOUT)))
+
+    fun createProject(name: String): Project =
+        decode(Project.serializer(), send(post(KnowledgePaths.PROJECTS, encode(CreateProjectRequest.serializer(), CreateProjectRequest(name)), DEFAULT_TIMEOUT)))
+
+    fun renameProject(id: String, name: String): Project = decode(Project.serializer(), send(
+        request("${KnowledgePaths.PROJECTS}/$id", DEFAULT_TIMEOUT)
+            .method("PATCH", HttpRequest.BodyPublishers.ofString(encode(RenameProjectRequest.serializer(), RenameProjectRequest(name)))),
+    ))
+
+    fun deleteProject(id: String) { send(request("${KnowledgePaths.PROJECTS}/$id", LONG_TIMEOUT).DELETE()) }
+
+    fun services(projectId: String? = null): List<Service> = decode(
+        ListSerializer(Service.serializer()),
+        send(get(KnowledgePaths.SERVICES + (projectId?.let { "?projectId=${q(it)}" } ?: ""), DEFAULT_TIMEOUT)),
+    )
+
+    fun createService(r: CreateServiceRequest): Service =
+        decode(Service.serializer(), send(post(KnowledgePaths.SERVICES, encode(CreateServiceRequest.serializer(), r), DEFAULT_TIMEOUT)))
+
+    fun deleteService(id: String) { send(request("${KnowledgePaths.SERVICES}/$id", LONG_TIMEOUT).DELETE()) }
+
+    fun discover(path: String): DiscoverResponse = decode(
+        DiscoverResponse.serializer(),
+        send(post(KnowledgePaths.SERVICES_DISCOVER, encode(DiscoverRequest.serializer(), DiscoverRequest(path)), DEFAULT_TIMEOUT)),
+    )
+
+    /** Сервис, которому принадлежит путь, или `null`. */
+    fun resolveService(path: String): Service? {
+        val body = send(get("${KnowledgePaths.SERVICES_RESOLVE}?path=${q(path)}", DEFAULT_TIMEOUT))
+        return if (body.isBlank()) null else decode(Service.serializer(), body)
+    }
+
+    fun sources(scope: Scope? = null): List<Source> {
+        val query = when (scope?.kind) {
+            ScopeKind.PROJECT -> "?projectId=${q(scope.id)}"
+            ScopeKind.SERVICE -> "?serviceId=${q(scope.id)}"
+            null -> ""
+        }
+        return decode(ListSerializer(Source.serializer()), send(get(KnowledgePaths.SOURCES + query, DEFAULT_TIMEOUT)))
+    }
+
+    fun addSources(scope: Scope, paths: List<String>): AddSourcesResponse = decode(
+        AddSourcesResponse.serializer(),
+        send(post(KnowledgePaths.SOURCES, encode(AddSourcesRequest.serializer(), AddSourcesRequest(scope, paths)), LONG_TIMEOUT)),
+    )
+
+    fun deleteSource(id: String) { send(request("${KnowledgePaths.SOURCES}/$id", DEFAULT_TIMEOUT).DELETE()) }
+
+    fun reindexSource(id: String) { send(post("${KnowledgePaths.SOURCES}/$id/reindex", null, DEFAULT_TIMEOUT)) }
+
+    fun moveSource(id: String, scope: Scope) {
+        send(post("${KnowledgePaths.SOURCES}/$id/move", encode(MoveSourceRequest.serializer(), MoveSourceRequest(scope)), LONG_TIMEOUT))
+    }
+
+    fun queue(): QueueState = decode(QueueState.serializer(), send(get(KnowledgePaths.JOBS, DEFAULT_TIMEOUT)))
+
+    fun cancelJob(id: String) { send(post("${KnowledgePaths.JOBS}/$id/cancel", null, DEFAULT_TIMEOUT)) }
+
+    fun pauseQueue(pause: Boolean) { send(post(if (pause) KnowledgePaths.QUEUE_PAUSE else KnowledgePaths.QUEUE_RESUME, null, DEFAULT_TIMEOUT)) }
+
+    fun indexes(): List<IndexInfo> = decode(ListSerializer(IndexInfo.serializer()), send(get(KnowledgePaths.INDEXES, LONG_TIMEOUT)))
+
+    fun rebuildIndexes() { send(post(KnowledgePaths.INDEXES_REBUILD, encode(RebuildRequest.serializer(), RebuildRequest()), LONG_TIMEOUT)) }
+
+    fun search(r: SearchRequest): SearchResponse =
+        decode(SearchResponse.serializer(), send(post(KnowledgePaths.SEARCH, encode(SearchRequest.serializer(), r), LONG_TIMEOUT)))
+
+    fun chats(projectId: String?): List<ChatSummary> = decode(
+        ListSerializer(ChatSummary.serializer()),
+        send(get(KnowledgePaths.CHATS + (projectId?.let { "?projectId=${q(it)}" } ?: ""), DEFAULT_TIMEOUT)),
+    )
+
+    fun chatHistory(id: String): ChatHistory = decode(ChatHistory.serializer(), send(get("${KnowledgePaths.CHATS}/$id", DEFAULT_TIMEOUT)))
+
+    fun deleteChat(id: String) { send(request("${KnowledgePaths.CHATS}/$id", DEFAULT_TIMEOUT).DELETE()) }
+
+    /**
+     * Поток событий ядра. Блокирует поток до разрыва соединения; прерывание потока закрывает соединение.
+     */
+    fun events(onEvent: (CoreEvent) -> Unit) {
+        val httpRequest = request(KnowledgePaths.EVENTS, null).header("Accept", "text/event-stream").GET().build()
+        val response = http.send(httpRequest, HttpResponse.BodyHandlers.ofInputStream())
+        response.body().use { stream ->
+            if (response.statusCode() !in 200..299) throw CoreApiException(response.statusCode(), "HTTP ${response.statusCode()}")
+            SseParser.parse(stream.bufferedReader()) { data ->
+                runCatching { TribeJson.decodeFromString(CoreEvent.serializer(), data) }.onSuccess(onEvent)
+            }
+        }
+    }
+
+    private fun <T> decode(serializer: kotlinx.serialization.KSerializer<T>, body: String): T = TribeJson.decodeFromString(serializer, body)
+    private fun <T> encode(serializer: kotlinx.serialization.KSerializer<T>, value: T): String = TribeJson.encodeToString(serializer, value)
+    private fun q(value: String): String = java.net.URLEncoder.encode(value, Charsets.UTF_8)
+
     private fun request(path: String, timeout: Duration?): HttpRequest.Builder =
         HttpRequest.newBuilder(URI("http://127.0.0.1:${descriptor.port}$path"))
             .header("Authorization", "Bearer ${descriptor.token}")
@@ -107,5 +227,6 @@ class CoreClient(val descriptor: CoreDescriptor) {
 
     companion object {
         private val DEFAULT_TIMEOUT: Duration = Duration.ofSeconds(10)
+        private val LONG_TIMEOUT: Duration = Duration.ofSeconds(60)
     }
 }

@@ -12,3 +12,4 @@
 | [0004](0004-tree-sitter-kotlin.md) | tree-sitter и современный Kotlin | Годится с оговорками, нужен запасной путь |
 | [0005](0005-serialization-in-plugin.md) | `kotlinx.serialization` внутри плагина | Работает со своей копией библиотеки |
 | [0006](0006-native-libraries.md) | Нативные библиотеки на трёх ОС | macOS проверена; Linux и Windows — нет |
+| [0007](0007-embedding-model-and-fusion.md) | Модель эмбеддингов, вес BM25, порог отказа | e5-small, вес 0,5 с учётом доли совпавших слов, порог 0,78 |
