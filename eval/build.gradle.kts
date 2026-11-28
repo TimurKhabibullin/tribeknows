@@ -21,3 +21,11 @@ tasks.named<JavaExec>("run") {
     systemProperty("tribe.eval.data", rootProject.file("testdata/eval").absolutePath)
     systemProperty("tribe.eval.out", layout.buildDirectory.dir("eval").get().asFile.absolutePath)
 }
+
+// Замер индекса кода: ./gradlew :eval:codeBench --args="<папка> [запрос…]"
+tasks.register<JavaExec>("codeBench") {
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dev.tribeknows.eval.CodeBenchKt")
+    jvmArgs("-Xmx3g")
+    workingDir = rootProject.projectDir
+}

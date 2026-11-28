@@ -62,11 +62,14 @@ class EngineFixture(
     val home: Path = Files.createTempDirectory("tribe-engine"),
     val gateway: ScriptedGateway = ScriptedGateway(),
     val embeddings: MutableMap<String, FakeEmbeddings> = mutableMapOf(),
+    autoIndexCode: Boolean = true,
 ) : AutoCloseable {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val engine = Engine(TribePaths(home), gateway, SecretStore { null }, scope) { settings, _ ->
-        embeddings.getOrPut(settings.id) { FakeEmbeddings(settings.id) }
-    }
+    val engine = Engine(
+        TribePaths(home), gateway, SecretStore { null }, scope,
+        embeddingFactory = { settings, _ -> embeddings.getOrPut(settings.id) { FakeEmbeddings(settings.id) } },
+        autoIndexCode = autoIndexCode,
+    )
 
     /** Ждёт, пока все источники области выйдут из очереди. */
     fun awaitIdle(scope: Scope? = null, timeoutMs: Long = 20_000) {

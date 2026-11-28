@@ -15,6 +15,9 @@ sqlite = "3.54.1.0"
 jsoup = "1.24.1"
 ddplist = "1.31"
 mcp = "0.16.0"
+treesitter = "0.26.6"
+treesitterJava = "0.23.5"
+treesitterKotlin = "0.3.8.1"
 
 [libraries]
 kotlin-stdlib = { module = "org.jetbrains.kotlin:kotlin-stdlib", version.ref = "kotlin" }
@@ -45,6 +48,9 @@ jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
 ddplist = { module = "com.googlecode.plist:dd-plist", version.ref = "ddplist" }
 mcp-server = { module = "io.modelcontextprotocol:kotlin-sdk-server", version.ref = "mcp" }
 ktor-server-sse = { module = "io.ktor:ktor-server-sse", version.ref = "ktor" }
+treesitter = { module = "io.github.bonede:tree-sitter", version.ref = "treesitter" }
+treesitter-java = { module = "io.github.bonede:tree-sitter-java", version.ref = "treesitterJava" }
+treesitter-kotlin = { module = "io.github.bonede:tree-sitter-kotlin", version.ref = "treesitterKotlin" }
 slf4j = { module = "org.slf4j:slf4j-api", version = "2.0.19" }
 logback = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }

@@ -23,6 +23,11 @@
         <postStartupActivity implementation="dev.tribeknows.plugin.core.TribeStartupActivity"/>
     </extensions>
 
+    <applicationListeners>
+        <listener class="dev.tribeknows.plugin.core.FileChangeForwarder"
+                  topic="com.intellij.openapi.vfs.newvfs.BulkFileListener"/>
+    </applicationListeners>
+
     <actions>
         <action id="TribeKnows.AddToKnowledgeBase"
                 class="dev.tribeknows.plugin.actions.AddToKnowledgeBaseAction"

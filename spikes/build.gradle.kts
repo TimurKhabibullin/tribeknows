@@ -18,9 +18,9 @@ dependencies {
     testImplementation("dev.langchain4j:langchain4j-embeddings-e5-small-v2:1.23.0-beta33")
     testImplementation("dev.langchain4j:langchain4j-embeddings-all-minilm-l6-v2-q:1.23.0-beta33")
     testImplementation("dev.langchain4j:langchain4j-embeddings-bge-small-en-v15-q:1.23.0-beta33")
-    testImplementation("io.github.bonede:tree-sitter:0.26.6")
-    testImplementation("io.github.bonede:tree-sitter-java:0.23.5")
-    testImplementation("io.github.bonede:tree-sitter-kotlin:0.3.8.1")
+    testImplementation(libs.treesitter)
+    testImplementation(libs.treesitter.java)
+    testImplementation(libs.treesitter.kotlin)
     testImplementation("org.xerial:sqlite-jdbc:3.54.1.0")
 }
 

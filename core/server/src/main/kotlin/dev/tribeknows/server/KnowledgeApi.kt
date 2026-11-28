@@ -2,7 +2,10 @@ package dev.tribeknows.server
 
 import dev.tribeknows.engine.Engine
 import dev.tribeknows.protocol.AddSourcesRequest
+import dev.tribeknows.protocol.CodePaths
 import dev.tribeknows.protocol.CoreEvent
+import dev.tribeknows.protocol.FilesChangedRequest
+import dev.tribeknows.protocol.FilesChangedResponse
 import dev.tribeknows.protocol.CreateProjectRequest
 import dev.tribeknows.protocol.CreateServiceRequest
 import dev.tribeknows.protocol.DiscoverRequest
@@ -143,7 +146,21 @@ fun Route.knowledgeRoutes(engine: Engine) {
     post(KnowledgePaths.INDEXES_REBUILD) {
         val requested = call.receive<RebuildRequest>().scopes
         val scopes = requested.ifEmpty { engine.indexInfo().filter { it.needsRebuild }.map { it.scope } }
-        call.respond(withContext(Dispatchers.IO) { engine.ingestion.rebuild(scopes) })
+        call.respond(withContext(Dispatchers.IO) { engine.rebuild(scopes) })
+    }
+
+    // ---------- Код ----------
+    post(CodePaths.FILES_CHANGED) {
+        val r = call.receive<FilesChangedRequest>()
+        call.respond(FilesChangedResponse(withContext(Dispatchers.IO) { engine.code.filesChanged(r.paths) }))
+    }
+    get("${KnowledgePaths.SERVICES}/{id}/code") {
+        val id = call.parameters["id"]!!
+        if (engine.registry.service(id) == null) call.notFound("Сервис") else call.respond(engine.code.info(id))
+    }
+    post("${KnowledgePaths.SERVICES}/{id}/code/reindex") {
+        val job = withContext(Dispatchers.IO) { engine.code.reindex(call.parameters["id"]!!) }
+        if (job == null) call.notFound("Сервис") else call.respond(job)
     }
 
     // ---------- Поиск и история ----------

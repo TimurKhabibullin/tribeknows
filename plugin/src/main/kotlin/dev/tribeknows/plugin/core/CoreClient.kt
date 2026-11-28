@@ -5,6 +5,10 @@ import dev.tribeknows.protocol.AddSourcesResponse
 import dev.tribeknows.protocol.ApiPaths
 import dev.tribeknows.protocol.ChatHistory
 import dev.tribeknows.protocol.ChatSummary
+import dev.tribeknows.protocol.CodeIndexInfo
+import dev.tribeknows.protocol.CodePaths
+import dev.tribeknows.protocol.FilesChangedRequest
+import dev.tribeknows.protocol.FilesChangedResponse
 import dev.tribeknows.protocol.CoreEvent
 import dev.tribeknows.protocol.CreateProjectRequest
 import dev.tribeknows.protocol.CreateServiceRequest
@@ -171,6 +175,15 @@ class CoreClient(val descriptor: CoreDescriptor) {
     fun indexes(): List<IndexInfo> = decode(ListSerializer(IndexInfo.serializer()), send(get(KnowledgePaths.INDEXES, LONG_TIMEOUT)))
 
     fun rebuildIndexes() { send(post(KnowledgePaths.INDEXES_REBUILD, encode(RebuildRequest.serializer(), RebuildRequest()), LONG_TIMEOUT)) }
+
+    fun filesChanged(paths: List<String>): FilesChangedResponse = decode(
+        FilesChangedResponse.serializer(),
+        send(post(CodePaths.FILES_CHANGED, encode(FilesChangedRequest.serializer(), FilesChangedRequest(paths)), DEFAULT_TIMEOUT)),
+    )
+
+    fun codeInfo(serviceId: String): CodeIndexInfo = decode(CodeIndexInfo.serializer(), send(get(CodePaths.code(serviceId), DEFAULT_TIMEOUT)))
+
+    fun reindexCode(serviceId: String) { send(post(CodePaths.codeReindex(serviceId), null, LONG_TIMEOUT)) }
 
     fun search(r: SearchRequest): SearchResponse =
         decode(SearchResponse.serializer(), send(post(KnowledgePaths.SEARCH, encode(SearchRequest.serializer(), r), LONG_TIMEOUT)))

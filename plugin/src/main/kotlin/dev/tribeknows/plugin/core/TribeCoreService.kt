@@ -69,6 +69,22 @@ class TribeCoreService(val scope: CoroutineScope) {
         }
     }
 
+    /**
+     * Запрос только к уже подключённому ядру: ядро ради него не запускается.
+     * Для фоновых уведомлений вроде изменённых файлов — ядро при старте само сверит файлы с диском.
+     */
+    suspend fun <T> callIfConnected(block: (CoreClient) -> T): T? {
+        val c = client ?: return null
+        return try {
+            runInterruptible(Dispatchers.IO) { block(c) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            reportFailure(c, e)
+            null
+        }
+    }
+
     /** Клиент к работающему ядру; при необходимости запускает его. Бросает [CoreStartException]. */
     suspend fun client(): CoreClient {
         client?.let { return it }

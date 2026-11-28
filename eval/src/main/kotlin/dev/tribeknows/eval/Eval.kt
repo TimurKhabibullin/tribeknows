@@ -53,11 +53,11 @@ fun evaluate(modelName: String, data: Path, workDir: Path, modelsDir: Path): Mod
     val paths = TribePaths(home)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val settings = EmbeddingSettings(EmbeddingProviderKind.LOCAL, modelName)
-    val engine = Engine(paths, LangChain4jGateway(), SecretStore { null }, scope) { s, key ->
+    val engine = Engine(paths, LangChain4jGateway(), SecretStore { null }, scope, embeddingFactory = { s, key ->
         Embeddings.create(s, key, ModelDownloader(modelsDir) { m, done, total, finished ->
             if (finished || done % 20_000_000 < 4_100_000) println("  загрузка $m: ${done / 1_000_000} из ${total / 1_000_000} МБ")
         })
-    }
+    })
     try {
         engine.settings.put(Settings(embeddings = settings))
         println("== $modelName")

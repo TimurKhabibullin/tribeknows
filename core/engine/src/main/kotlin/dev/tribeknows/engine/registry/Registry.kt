@@ -77,6 +77,10 @@ class Registry(private val db: Db, private val events: EventBus) {
     fun serviceByRoot(root: Path): Service? =
         db.queryOne("SELECT * FROM service WHERE root_path = ?", normalize(root).toString(), map = ::service)
 
+    /** Вызывается после регистрации сервиса: ядро запускает индексацию его кода. */
+    @Volatile
+    var onServiceCreated: ((Service) -> Unit)? = null
+
     fun createService(
         projectId: String,
         name: String,
@@ -103,6 +107,7 @@ class Registry(private val db: Db, private val events: EventBus) {
                 .onFailure { log.warn("Не удалось записать service.yaml в {}: {}", root, it.message) }
         }
         events.emit(CoreEvent.RegistryChanged)
+        onServiceCreated?.invoke(s)
         return s
     }
 

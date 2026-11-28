@@ -37,7 +37,11 @@ import com.intellij.util.ui.UIUtil
 import dev.tribeknows.plugin.core.CoreClient
 import dev.tribeknows.plugin.core.TribeCoreService
 import dev.tribeknows.protocol.AddSourcesResponse
+import dev.tribeknows.protocol.CodeIndexInfo
 import dev.tribeknows.protocol.CoreEvent
+import dev.tribeknows.protocol.Job
+import dev.tribeknows.protocol.JobState
+import dev.tribeknows.protocol.JobType
 import dev.tribeknows.protocol.CreateServiceRequest
 import dev.tribeknows.protocol.DiscoverResponse
 import dev.tribeknows.protocol.Project as TribeProject
@@ -119,6 +123,15 @@ class KnowledgePanel(
         columnModel.getColumn(4).preferredWidth = 260
     }
     private val scopeTitle = JBLabel().apply { border = JBUI.Borders.empty(4, 8) }.shrinkable()
+    /** Состояние индекса кода выбранного сервиса (FR-4.1). */
+    private val codeLabel = JBLabel().apply { foreground = UIUtil.getContextHelpForeground() }.shrinkable()
+    private val codeReindex = com.intellij.ui.components.ActionLink("Переиндексировать код") { reindexCode() }
+    private val codeRow = JPanel(java.awt.FlowLayout(java.awt.FlowLayout.LEFT, JBUI.scale(8), 0)).apply {
+        border = JBUI.Borders.empty(0, 0, 4, 0)
+        add(codeLabel)
+        add(codeReindex)
+        isVisible = false
+    }.shrinkable()
     private var allSources: List<Source> = emptyList()
     private val reloadTimer = Timer(400) { reloadSources() }.apply { isRepeats = false }
 
@@ -154,7 +167,7 @@ class KnowledgePanel(
             border = JBUI.Borders.empty(4, 8)
         }.shrinkable()
         val right = JPanel(BorderLayout()).apply {
-            add(JPanel(VerticalLayout(0)).apply { add(scopeTitle); add(filterRow) }, BorderLayout.NORTH)
+            add(JPanel(VerticalLayout(0)).apply { add(scopeTitle); add(codeRow); add(filterRow) }, BorderLayout.NORTH)
             add(JBScrollPane(sourcesTable), BorderLayout.CENTER)
             add(hint, BorderLayout.SOUTH)
         }.shrinkable(120)
@@ -190,6 +203,8 @@ class KnowledgePanel(
                         is CoreEvent.RegistryChanged -> reloadTree()
                         is CoreEvent.SourceChanged -> if (e.source.scope == selectedScope()) reloadTimer.restart()
                         is CoreEvent.SourceDeleted -> if (e.scope == selectedScope()) reloadTimer.restart()
+                        is CoreEvent.CodeIndexChanged -> if (e.info.serviceId == selectedService()?.id) showCode(e.info)
+                        is CoreEvent.JobChanged -> if (e.job.type == JobType.CODE_INDEX && e.job.scope == selectedScope()) showCodeJob(e.job)
                         else -> Unit
                     }
                 }
@@ -327,9 +342,40 @@ class KnowledgePanel(
 
     // ---------- Документы ----------
 
+    private fun reloadCode() {
+        val service = selectedService()
+        codeRow.isVisible = service != null
+        if (service == null) return
+        codeLabel.text = "Код: загрузка…"
+        scope.coreThen(project, "TribeKnows: индекс кода", { it.codeInfo(service.id) }) { info ->
+            if (selectedService()?.id == service.id) showCode(info)
+        }
+    }
+
+    private fun showCode(info: CodeIndexInfo) {
+        codeLabel.text = if (info.files == 0) "Код ещё не проиндексирован"
+        else buildString {
+            append("Код: ${info.files} файлов, ${info.chunks} фрагментов")
+            if (info.parseErrors > 0) append(", разобраны по строкам: ${info.parseErrors}")
+            info.lastIndexedAt?.let { append(" · обновлён ").append(DATE.format(Date(it))) }
+        }
+        codeLabel.toolTipText = info.byKind.entries.sortedByDescending { it.value }.joinToString("<br>", "<html>", "</html>") { "${it.key.name.lowercase()}: ${it.value}" }
+    }
+
+    private fun showCodeJob(job: Job) {
+        if (job.state == JobState.RUNNING) codeLabel.text = "Код: индексация ${job.done} из ${job.total}…"
+        else if (job.state == JobState.FAILED) codeLabel.text = "Код: ошибка индексации — ${job.current.orEmpty()}"
+    }
+
+    private fun reindexCode() {
+        val service = selectedService() ?: return
+        scope.core(project, "TribeKnows: индекс кода") { it.reindexCode(service.id) }
+    }
+
     private fun reloadSources() {
         val target = selectedScope()
         scopeTitle.text = scopeLabel()
+        reloadCode()
         if (target == null) {
             allSources = emptyList()
             applyFilter()

@@ -1,5 +1,7 @@
 package dev.tribeknows.engine
 
+import dev.tribeknows.engine.code.CodeIndexer
+import dev.tribeknows.engine.code.FileStateStore
 import dev.tribeknows.engine.db.Db
 import dev.tribeknows.engine.history.HistoryStore
 import dev.tribeknows.engine.index.IndexManager
@@ -25,6 +27,8 @@ class Engine(
     val secrets: SecretStore,
     scope: CoroutineScope,
     embeddingFactory: ((EmbeddingSettings, String?) -> EmbeddingProvider)? = null,
+    /** Индексировать код сервисов автоматически: при регистрации и при старте ядра (FR-4.3). */
+    private val autoIndexCode: Boolean = true,
 ) : AutoCloseable {
     val events = EventBus()
     val settings = SettingsStore(paths)
@@ -36,12 +40,29 @@ class Engine(
     val embeddings = if (embeddingFactory != null) EmbeddingService(settings, secrets, paths, events, embeddingFactory)
     else EmbeddingService(settings, secrets, paths, events)
     val ingestion = Ingestion(paths, sources, registry, indexes, embeddings, events, scope)
+    val fileStates = FileStateStore(db)
+    val code = CodeIndexer(registry, fileStates, indexes, embeddings, events, sources, ingestion)
     val search = SearchService(registry, indexes, embeddings)
     val chat = ChatService(settings, secrets, gateway, search, history)
 
     init {
         paths.ensureDirs()
         ingestion.resumeUnfinished()
+        if (autoIndexCode) {
+            registry.onServiceCreated = { code.sync(it.id) }
+            // Сверка с диском: правки, сделанные пока ядро не работало, доиндексируются
+            registry.services().forEach { code.sync(it.id) }
+        }
+    }
+
+    /** Пересборка индексов новой моделью эмбеддингов (FR-4.4): документы и код. */
+    fun rebuild(scopes: Collection<Scope>): List<dev.tribeknows.protocol.Job> {
+        val docJobs = ingestion.rebuild(scopes)
+        val codeJobs = scopes.filter { it.kind == dev.tribeknows.protocol.ScopeKind.SERVICE && registry.service(it.id) != null }.mapNotNull {
+            fileStates.deleteService(it.id)
+            code.sync(it.id)
+        }
+        return docJobs + codeJobs
     }
 
     val isBusy: Boolean get() = ingestion.isBusy

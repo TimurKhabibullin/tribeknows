@@ -148,7 +148,7 @@ data class MoveSourceRequest(val scope: Scope)
 // ---------- Фоновые задачи ----------
 
 @Serializable
-enum class JobType { INGEST, REINDEX }
+enum class JobType { INGEST, REINDEX, CODE_INDEX, ANALYZE }
 
 @Serializable
 enum class JobState { QUEUED, RUNNING, DONE, FAILED, CANCELLED }
@@ -195,6 +195,10 @@ sealed interface CoreEvent {
     data class QueueChanged(val paused: Boolean) : CoreEvent
 
     @Serializable
+    @SerialName("code_index")
+    data class CodeIndexChanged(val info: CodeIndexInfo) : CoreEvent
+
+    @Serializable
     @SerialName("model_download")
     data class ModelDownload(val model: String, val doneBytes: Long, val totalBytes: Long, val finished: Boolean) : CoreEvent
 }
@@ -233,9 +237,18 @@ data class SourceLink(
     val lineEnd: Int? = null,
     /** Сервис, из которого пришёл фрагмент (для результатов из других областей). */
     val serviceName: String? = null,
+    /** Для кода: символ, например `OrderService.create`. */
+    val symbol: String? = null,
+    val symbolKind: SymbolKind? = null,
 ) {
-    /** Короткая подпись: «guide.pdf, стр. 4» или «README.md › Установка». */
+    /** Короткая подпись: «guide.pdf, стр. 4», «README.md › Установка» или «src/…/OrderService.kt:42 (OrderService.create)». */
     fun label(): String = buildString {
+        if (kind == SourceKind.CODE) {
+            append(title)
+            if (lineStart != null) append(":").append(lineStart)
+            if (symbol != null) append(" (").append(symbol).append(")")
+            return@buildString
+        }
         append(title)
         if (page != null) append(", стр. ").append(page)
         if (headingPath.isNotEmpty()) append(" › ").append(headingPath.last())

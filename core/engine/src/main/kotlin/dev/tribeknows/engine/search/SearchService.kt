@@ -11,6 +11,7 @@ import dev.tribeknows.protocol.ScopeKind
 import dev.tribeknows.protocol.SearchHit
 import dev.tribeknows.protocol.SourceKind
 import dev.tribeknows.protocol.SourceLink
+import dev.tribeknows.protocol.SymbolKind
 import org.slf4j.LoggerFactory
 
 /** Область поиска с весом: результаты своего сервиса важнее общих (FR-5.3). */
@@ -102,9 +103,10 @@ class SearchService(
         for (cand in ranked) {
             if (cand.chunk.chunkId in used) continue
             // Склеиваются только фрагменты одной страницы, иначе ссылка указала бы не ту страницу
+            // Код склеивается только в пределах одного символа: соседний метод — уже другая ссылка
             val run = ranked.filter {
                 it.chunk.sourceId == cand.chunk.sourceId && kotlin.math.abs(it.chunk.ordinal - cand.chunk.ordinal) == 1 &&
-                    it.chunk.chunkId !in used && it.chunk.page == cand.chunk.page
+                    it.chunk.chunkId !in used && it.chunk.page == cand.chunk.page && it.chunk.symbol == cand.chunk.symbol
             }
             val group = (listOf(cand) + run).sortedBy { it.chunk.ordinal }
             group.forEach { used += it.chunk.chunkId }
@@ -123,6 +125,8 @@ class SearchService(
                     lineStart = first.lineStart,
                     lineEnd = last.lineEnd ?: first.lineEnd,
                     serviceName = cand.ws.serviceName,
+                    symbol = first.symbol,
+                    symbolKind = first.symbolKind?.let { runCatching { SymbolKind.valueOf(it) }.getOrNull() },
                 ),
                 text = group.joinToString("\n\n") { it.chunk.text },
                 score = cand.score,

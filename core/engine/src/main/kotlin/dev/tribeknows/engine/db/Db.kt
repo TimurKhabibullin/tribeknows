@@ -167,6 +167,24 @@ class Db(path: Path) : AutoCloseable {
                 created_at INTEGER NOT NULL
             )
             """.trimIndent(),
+            // Этап 2: снимок файлов кода сервиса (FR-4.3)
+            """
+            CREATE TABLE file_state (
+                service_id TEXT NOT NULL REFERENCES service(id) ON DELETE CASCADE,
+                path TEXT NOT NULL,
+                sha256 TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                modified_at INTEGER NOT NULL,
+                lang TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                is_note INTEGER NOT NULL DEFAULT 0,
+                chunk_count INTEGER NOT NULL DEFAULT 0,
+                parse_errors INTEGER NOT NULL DEFAULT 0,
+                embedding_model TEXT,
+                indexed_at INTEGER NOT NULL,
+                PRIMARY KEY (service_id, path)
+            )
+            """.trimIndent(),
         )
     }
 }

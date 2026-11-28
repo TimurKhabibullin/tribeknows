@@ -41,6 +41,9 @@ data class IndexedChunk(
     /** Текст для полнотекстового поиска: с заголовками раздела. */
     val searchText: String,
     val vector: FloatArray,
+    /** Для кода: `OrderService.create` и тип символа. */
+    val symbol: String? = null,
+    val symbolKind: String? = null,
 )
 
 /** Найденный фрагмент. [score] — косинусная близость для векторного поиска, BM25 — для текстового. */
@@ -57,6 +60,8 @@ data class StoredChunk(
     val ordinal: Int,
     val text: String,
     val score: Float,
+    val symbol: String? = null,
+    val symbolKind: String? = null,
 )
 
 data class IndexMeta(val embeddingModel: String?, val dimension: Int?)
@@ -95,9 +100,34 @@ class ScopeIndex(dir: Path) : AutoCloseable {
         commit(embeddingModel, dimension)
     }
 
+    /**
+     * Пакетная запись: замена фрагментов нескольких источников и удаление других за одну фиксацию.
+     * Фиксация Lucene дорогая (сброс на диск), поэтому код сервиса пишется пачками, а не по файлу.
+     */
+    @Synchronized
+    fun replaceSources(chunks: Map<String, List<IndexedChunk>>, deleted: Collection<String>, embeddingModel: String, dimension: Int) {
+        check(meta.embeddingModel == null || meta.embeddingModel == embeddingModel) {
+            "Индекс построен моделью ${meta.embeddingModel}, а запись идёт моделью $embeddingModel"
+        }
+        for (id in deleted) writer.deleteDocuments(Term(F_SOURCE, id))
+        for ((id, list) in chunks) {
+            writer.deleteDocuments(Term(F_SOURCE, id))
+            writer.addDocuments(list.map(::toDocument))
+        }
+        val hasVectors = meta.embeddingModel != null || chunks.values.any { it.isNotEmpty() }
+        commit(if (hasVectors) embeddingModel else meta.embeddingModel, if (hasVectors) dimension else meta.dimension)
+    }
+
     @Synchronized
     fun deleteSource(sourceId: String) {
         writer.deleteDocuments(Term(F_SOURCE, sourceId))
+        commit(meta.embeddingModel, meta.dimension)
+    }
+
+    /** Удаляет все фрагменты вида [kind] (например, весь код сервиса перед полной переиндексацией). */
+    @Synchronized
+    fun deleteKind(kind: String) {
+        writer.deleteDocuments(Term(F_KIND, kind))
         commit(meta.embeddingModel, meta.dimension)
     }
 
@@ -159,7 +189,9 @@ class ScopeIndex(dir: Path) : AutoCloseable {
     private fun toDocument(c: IndexedChunk) = Document().apply {
         add(StringField(F_CHUNK, c.chunkId, Field.Store.YES))
         add(StringField(F_SOURCE, c.sourceId, Field.Store.YES))
-        add(StoredField(F_KIND, c.kind))
+        add(StringField(F_KIND, c.kind, Field.Store.YES))
+        c.symbol?.let { add(StoredField(F_SYMBOL, it)) }
+        c.symbolKind?.let { add(StringField(F_SYMBOL_KIND, it, Field.Store.YES)) }
         add(StoredField(F_TITLE, c.title))
         add(StoredField(F_PATH, c.path))
         add(StoredField(F_HEADINGS, c.headingPath.joinToString(HEADING_SEPARATOR)))
@@ -187,6 +219,8 @@ class ScopeIndex(dir: Path) : AutoCloseable {
             ordinal = d.getField(F_ORDINAL)?.numericValue()?.toInt() ?: 0,
             text = d.get(F_TEXT),
             score = score,
+            symbol = d.get(F_SYMBOL),
+            symbolKind = d.get(F_SYMBOL_KIND),
         )
     }
 
@@ -206,7 +240,8 @@ class ScopeIndex(dir: Path) : AutoCloseable {
     }
 
     companion object {
-        const val SCHEMA_VERSION = 1
+        /** 2 — поле `kind` индексируется (фильтр по виду), добавлены `symbol` и `symbol_kind`. */
+        const val SCHEMA_VERSION = 2
         const val META_SCHEMA = "tribe.schema"
         const val META_MODEL = "tribe.embedding.model"
         const val META_DIM = "tribe.embedding.dim"
@@ -224,5 +259,7 @@ class ScopeIndex(dir: Path) : AutoCloseable {
         const val F_ORDINAL = "ordinal"
         const val F_TEXT = "text"
         const val F_VECTOR = "vector"
+        const val F_SYMBOL = "symbol"
+        const val F_SYMBOL_KIND = "symbol_kind"
     }
 }

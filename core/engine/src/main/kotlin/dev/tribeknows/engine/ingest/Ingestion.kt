@@ -56,6 +56,29 @@ class Ingestion(
     private val _paused = MutableStateFlow(false)
     val paused: StateFlow<Boolean> = _paused
 
+    /**
+     * Обработчики задач других типов (индекс кода, анализ сервиса). Все задачи идут через одну очередь:
+     * эмбеддинги нагружают процессор, и параллельная загрузка документов и кода только мешала бы друг другу.
+     */
+    private val handlers = java.util.concurrent.ConcurrentHashMap<JobType, suspend (Job) -> Unit>()
+
+    fun registerHandler(type: JobType, handler: suspend (Job) -> Unit) {
+        handlers[type] = handler
+    }
+
+    /** Ставит в очередь задачу, созданную другим сервисом. */
+    fun enqueue(job: Job): Job {
+        store.insertJob(job)
+        emit(job)
+        queue.trySend(job.id)
+        return job
+    }
+
+    /** Ждёт снятия паузы. */
+    suspend fun awaitResumed() {
+        if (_paused.value) _paused.first { !it }
+    }
+
     /** Ядро не завершается по простою, пока есть незавершённые задачи. */
     val isBusy: Boolean get() = running.get() > 0 || store.activeJobs().isNotEmpty()
 
@@ -230,6 +253,10 @@ class Ingestion(
     private suspend fun process(jobId: String) {
         var job = store.job(jobId) ?: return
         if (job.state != JobState.QUEUED) return
+        handlers[job.type]?.let { handler ->
+            handler(job)
+            return
+        }
         job = emit(store.saveJob(job.copy(state = JobState.RUNNING)))
         for (source in store.queuedOf(jobId)) {
             if (_paused.value) _paused.first { !it }
@@ -328,7 +355,7 @@ class Ingestion(
         else -> "файлов"
     }
 
-    private fun emit(job: Job): Job {
+    fun emit(job: Job): Job {
         events.emit(CoreEvent.JobChanged(job))
         return job
     }

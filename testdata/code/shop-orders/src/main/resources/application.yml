@@ -1,0 +1,22 @@
+spring:
+  application:
+    name: shop-orders
+  datasource:
+    url: jdbc:postgresql://localhost:5432/orders
+    username: orders
+    password: ${DB_PASSWORD}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: shop-orders
+
+clients:
+  payments:
+    url: http://payments:8080
+
+server:
+  port: 8081
