@@ -1,5 +1,6 @@
 package dev.tribeknows.engine
 
+import dev.tribeknows.engine.answer.Prompts
 import dev.tribeknows.llm.LlmEvent
 import dev.tribeknows.llm.LlmException
 import dev.tribeknows.llm.LlmGateway

@@ -13,6 +13,7 @@ fun coreVersion(): String =
 /**
  * Точка входа ядра.
  *   tribe serve [--idle-seconds N]   запустить ядро (команда по умолчанию)
+ *   tribe mcp                        MCP-сервер по stdio для внешних агентов (Claude Code и др.)
  *   tribe version                    показать версию
  */
 fun main(args: Array<String>) {
@@ -20,12 +21,18 @@ fun main(args: Array<String>) {
     // До первого обращения к логгеру: иначе logback создаст каталоги сам, с правами по умолчанию
     paths.ensureDirs()
     System.setProperty("tribe.log.dir", paths.logDir.toString())
+    // У посредника свой журнал: ядро и посредник — разные процессы
+    if (args.firstOrNull() == "mcp") System.setProperty("tribe.log.name", "mcp-proxy")
 
     when (args.firstOrNull() ?: "serve") {
         "version", "--version" -> println(coreVersion())
         "serve" -> serve(paths, args.drop(1))
+        "mcp" -> {
+            // stdout принадлежит протоколу; журнал пишется в файл и stderr
+            McpStdioProxy(paths).run(generateSequence { readlnOrNull() })
+        }
         else -> {
-            System.err.println("Неизвестная команда: ${args.first()}. Доступно: serve, version")
+            System.err.println("Неизвестная команда: ${args.first()}. Доступно: serve, mcp, version")
             exitProcess(2)
         }
     }

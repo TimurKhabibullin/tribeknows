@@ -1,0 +1,245 @@
+package dev.tribeknows.server
+
+import dev.tribeknows.engine.Engine
+import dev.tribeknows.protocol.ChatEvent
+import dev.tribeknows.protocol.ChatMessage
+import dev.tribeknows.protocol.ChatRequest
+import dev.tribeknows.protocol.ChatRole
+import dev.tribeknows.protocol.JobState
+import dev.tribeknows.protocol.KnowledgePaths
+import dev.tribeknows.protocol.Project
+import dev.tribeknows.protocol.Scope
+import dev.tribeknows.protocol.Service
+import dev.tribeknows.protocol.SourceStatus
+import io.ktor.server.application.Application
+import io.modelcontextprotocol.kotlin.sdk.server.Server
+import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
+import io.modelcontextprotocol.kotlin.sdk.server.mcpStatelessStreamableHttp
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
+import io.modelcontextprotocol.kotlin.sdk.types.Implementation
+import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import java.nio.file.Path
+
+class McpUserError(message: String) : RuntimeException(message)
+
+/**
+ * MCP-сервер для внешних агентов (FR-8.1): тонкий адаптер над теми же сервисами ядра.
+ * Транспорт — Streamable HTTP без сессий на `/mcp`; доступ — по тому же токену, что и внутренний API.
+ */
+fun Application.mcpModule(engine: Engine, version: String) {
+    mcpStatelessStreamableHttp(path = KnowledgePaths.MCP, enableDnsRebindingProtection = false) { tribeMcpServer(engine, version) }
+}
+
+fun tribeMcpServer(engine: Engine, version: String): Server {
+    val server = Server(
+        Implementation("tribeknows", version, "TribeKnows", null, null),
+        ServerOptions(capabilities = ServerCapabilities(tools = ServerCapabilities.Tools(listChanged = false))),
+    )
+    val tools = McpTools(engine)
+
+    fun tool(name: String, description: String, schema: ToolSchema, handler: suspend (JsonObject) -> String) {
+        server.addTool(name, description, schema) { request ->
+            try {
+                CallToolResult(listOf(TextContent(handler(request.arguments ?: JsonObject(emptyMap())), null, null)), false, null, null)
+            } catch (e: McpUserError) {
+                CallToolResult(listOf(TextContent(e.message ?: "Ошибка", null, null)), true, null, null)
+            } catch (e: Exception) {
+                CallToolResult(listOf(TextContent("Ошибка TribeKnows: ${e.message ?: e.javaClass.simpleName}", null, null)), true, null, null)
+            }
+        }
+    }
+
+    tool("list_projects", "Проекты и сервисы в базе знаний TribeKnows, с количеством документов.", schema()) { tools.listProjects() }
+    tool(
+        "list_services",
+        "Сервисы проекта TribeKnows: имя, папка, тип (репозиторий или модуль).",
+        schema(props = mapOf("project" to str("Имя или идентификатор проекта; если не указан — по рабочему каталогу"), CWD)),
+    ) { a -> tools.listServices(a) }
+    tool(
+        "search_knowledge",
+        "Поиск фрагментов в базе знаний проекта: документация, регламенты, описания API. Возвращает текст фрагментов и точные источники (файл, страница, раздел). " +
+            "Область по умолчанию — сервис по рабочему каталогу и общие документы его проекта.",
+        schema(
+            props = mapOf(
+                "query" to str("Что искать, своими словами или по точному идентификатору"),
+                "project" to str("Имя или идентификатор проекта"),
+                "service" to str("Имя или идентификатор сервиса"),
+                "limit" to int("Сколько фрагментов вернуть, по умолчанию 8"),
+                CWD,
+            ),
+            required = listOf("query"),
+        ),
+    ) { a -> tools.search(a) }
+    tool(
+        "ask",
+        "Готовый ответ на вопрос по базе знаний проекта со ссылками на источники. Использует модель, выбранную в настройках TribeKnows. " +
+            "Если в базе нет ответа, прямо сообщает об этом.",
+        schema(
+            props = mapOf(
+                "question" to str("Вопрос"),
+                "project" to str("Имя или идентификатор проекта"),
+                "service" to str("Имя или идентификатор сервиса"),
+                CWD,
+            ),
+            required = listOf("question"),
+        ),
+    ) { a -> tools.ask(a) }
+    tool(
+        "add_document",
+        "Загрузить документы в базу знаний: PDF, DOC/DOCX, HTML, MHTML, webarchive, Markdown, TXT. Загрузка идёт в фоне; статус — ingestion_status.",
+        schema(
+            props = mapOf(
+                "paths" to buildJsonObject { put("type", "array"); putJsonObject("items") { put("type", "string") }; put("description", "Абсолютные пути к файлам или папкам") },
+                "project" to str("Имя или идентификатор проекта"),
+                "service" to str("Имя или идентификатор сервиса; без него документы попадают в общие документы проекта"),
+                CWD,
+            ),
+            required = listOf("paths"),
+        ),
+    ) { a -> tools.addDocuments(a) }
+    tool(
+        "ingestion_status",
+        "Состояние загрузки документов: активные задачи и файлы с ошибками.",
+        schema(props = mapOf("project" to str("Имя или идентификатор проекта"), CWD)),
+    ) { a -> tools.status(a) }
+
+    return server
+}
+
+private val CWD = "cwd" to str("Рабочий каталог клиента: по нему определяется сервис (подставляется посредником tribe mcp)")
+
+private fun str(description: String) = buildJsonObject { put("type", "string"); put("description", description) }
+private fun int(description: String) = buildJsonObject { put("type", "integer"); put("description", description) }
+private fun schema(props: Map<String, JsonObject> = emptyMap(), required: List<String> = emptyList()) =
+    ToolSchema(properties = JsonObject(props), required = required)
+
+/** Логика инструментов отдельно от транспорта — так её проще тестировать. */
+class McpTools(private val engine: Engine) {
+    private data class Target(val project: Project, val service: Service?)
+
+    private fun JsonObject.string(name: String): String? = this[name]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** Сервис по параметру или по рабочему каталогу (FR-8.2); иначе проект; если проект один — он. */
+    private fun target(a: JsonObject, requireProject: Boolean = true): Target? {
+        val registry = engine.registry
+        val projectArg = a.string("project")
+        val project = projectArg?.let { registry.findProject(it) ?: throw McpUserError("Проект «$it» не найден. Доступны: ${projectNames()}") }
+        a.string("service")?.let { name ->
+            val s = registry.findService(name, project?.id) ?: throw McpUserError("Сервис «$name» не найден")
+            return Target(registry.project(s.projectId)!!, s)
+        }
+        if (project != null) return Target(project, null)
+        a.string("cwd")?.let { cwd ->
+            registry.resolveService(Path.of(cwd))?.let { return Target(registry.project(it.projectId)!!, it) }
+            registry.autoRegister(Path.of(cwd))?.let { return Target(registry.project(it.projectId)!!, it) }
+        }
+        val all = registry.projects()
+        if (all.size == 1) return Target(all.single(), null)
+        if (!requireProject) return null
+        throw McpUserError(
+            if (all.isEmpty()) "В TribeKnows пока нет проектов. Создайте проект в IntelliJ IDEA: окно TribeKnows → База знаний."
+            else "Укажите проект (параметр project). Доступны: ${projectNames()}",
+        )
+    }
+
+    private fun projectNames() = engine.registry.projects().joinToString { "«${it.name}»" }.ifEmpty { "нет проектов" }
+
+    fun listProjects(): String {
+        val projects = engine.registry.projects()
+        if (projects.isEmpty()) return "Проектов нет. Создайте проект в IntelliJ IDEA: окно TribeKnows → База знаний."
+        return projects.joinToString("\n\n") { p ->
+            val services = engine.registry.services(p.id)
+            val docs = engine.sources.sources(Scope.project(p.id)).count { it.status == SourceStatus.READY }
+            buildString {
+                append("Проект «${p.name}» (id ${p.id}), общих документов: $docs")
+                services.forEach { s ->
+                    val n = engine.sources.sources(Scope.service(s.id)).count { it.status == SourceStatus.READY }
+                    append("\n  • сервис «${s.name}» (id ${s.id}): ${s.rootPath}, документов: $n")
+                }
+            }
+        }
+    }
+
+    fun listServices(a: JsonObject): String {
+        val t = target(a)!!
+        val services = engine.registry.services(t.project.id)
+        if (services.isEmpty()) return "В проекте «${t.project.name}» нет сервисов."
+        return services.joinToString("\n") { "• «${it.name}» (id ${it.id}, ${it.kind.name.lowercase()}): ${it.rootPath}" }
+    }
+
+    suspend fun search(a: JsonObject): String = withContext(Dispatchers.IO) {
+        val query = a.string("query") ?: throw McpUserError("Параметр query обязателен")
+        val t = target(a)!!
+        val limit = (a["limit"]?.jsonPrimitive?.intOrNull ?: 8).coerceIn(1, 20)
+        val result = engine.search.search(query, engine.search.scopesFor(t.project.id, t.service?.id), limit)
+        if (result.hits.isEmpty()) return@withContext "В базе знаний «${t.project.name}» ничего не найдено по запросу «$query»."
+        result.hits.withIndex().joinToString("\n\n---\n\n") { (i, h) ->
+            "[${i + 1}] ${location(h.link)}\n${h.text.trim()}"
+        }
+    }
+
+    suspend fun ask(a: JsonObject): String {
+        val question = a.string("question") ?: throw McpUserError("Параметр question обязателен")
+        val t = target(a)!!
+        val events = engine.chat.chat(ChatRequest(listOf(ChatMessage(ChatRole.USER, question)), projectId = t.project.id, serviceId = t.service?.id)).toList()
+        events.filterIsInstance<ChatEvent.Error>().firstOrNull()?.let { throw McpUserError(it.message) }
+        val answer = events.filterIsInstance<ChatEvent.Delta>().joinToString("") { it.text }.trim()
+        val citations = events.filterIsInstance<ChatEvent.Citations>().firstOrNull()?.citations.orEmpty()
+        if (citations.isEmpty()) return answer
+        return answer + "\n\nИсточники:\n" + citations.joinToString("\n") { "[${it.number}] ${location(it.link)}" }
+    }
+
+    fun addDocuments(a: JsonObject): String {
+        val paths = (a["paths"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            ?: a.string("paths")?.let { listOf(it) }
+            ?: throw McpUserError("Параметр paths обязателен: список абсолютных путей")
+        val t = target(a)!!
+        // Без явного сервиса документы идут в общие документы проекта, даже если каталог принадлежит сервису
+        val scope = if (a.string("service") != null && t.service != null) Scope.service(t.service.id) else Scope.project(t.project.id)
+        val r = engine.ingestion.add(scope, paths)
+        return buildString {
+            append("В очередь «${engine.ingestion.scopeName(scope)}» поставлено файлов: ${r.queued.size}.")
+            if (r.duplicates.isNotEmpty()) append("\nУже загружены (пропущены): ${r.duplicates.joinToString()}")
+            r.rejected.forEach { append("\nНе принят ${it.path}: ${it.reason}") }
+            if (r.job != null) append("\nСостояние загрузки — инструмент ingestion_status.")
+        }
+    }
+
+    fun status(a: JsonObject): String {
+        val t = target(a, requireProject = false)
+        val scopes = t?.let { listOf(Scope.project(it.project.id)) + engine.registry.services(it.project.id).map { s -> Scope.service(s.id) } }
+        val jobs = engine.sources.recentJobs(10).filter { scopes == null || it.scope in scopes }
+        val failed = (scopes?.let { engine.sources.sourcesOf(it) } ?: engine.sources.sources()).filter { it.status == SourceStatus.FAILED }
+        return buildString {
+            val active = jobs.filter { it.state == JobState.QUEUED || it.state == JobState.RUNNING }
+            if (engine.ingestion.paused.value) append("Очередь на паузе.\n")
+            if (active.isEmpty()) append("Активных загрузок нет.")
+            active.forEach { append("• ${it.title}: ${it.done + it.failed} из ${it.total}${it.current?.let { c -> ", сейчас: $c" } ?: ""}\n") }
+            if (failed.isNotEmpty()) {
+                append("\nФайлы с ошибками:")
+                failed.take(20).forEach { append("\n• ${it.fileName}: ${it.error}") }
+            }
+        }.trim()
+    }
+
+    private fun location(link: dev.tribeknows.protocol.SourceLink): String = buildString {
+        append(link.label())
+        link.serviceName?.let { append(" [сервис $it]") }
+        append(" — ").append(link.path)
+        link.lineStart?.let { append(":").append(it) }
+    }
+}

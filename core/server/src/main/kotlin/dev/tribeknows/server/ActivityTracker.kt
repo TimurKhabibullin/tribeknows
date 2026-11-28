@@ -10,13 +10,17 @@ import kotlin.time.Duration.Companion.nanoseconds
  * сбрасывают отсчёт простоя, а идущие операции (потоковые ответы, позже — фоновые задачи)
  * не дают ему начаться.
  */
-class ActivityTracker(private val clock: () -> Long = System::nanoTime) {
+class ActivityTracker(
+    private val clock: () -> Long = System::nanoTime,
+    /** Внешний признак занятости — например, идущая загрузка документов. */
+    var externalBusy: () -> Boolean = { false },
+) {
     private val lastActivity = AtomicLong(clock())
     private val running = AtomicInteger(0)
 
     fun touch() = lastActivity.set(clock())
 
-    val isBusy: Boolean get() = running.get() > 0
+    val isBusy: Boolean get() = running.get() > 0 || externalBusy()
 
     fun idleFor(): Duration = if (isBusy) Duration.ZERO else (clock() - lastActivity.get()).nanoseconds
 

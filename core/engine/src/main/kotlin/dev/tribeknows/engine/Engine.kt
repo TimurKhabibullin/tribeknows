@@ -1,0 +1,77 @@
+package dev.tribeknows.engine
+
+import dev.tribeknows.engine.db.Db
+import dev.tribeknows.engine.history.HistoryStore
+import dev.tribeknows.engine.index.IndexManager
+import dev.tribeknows.engine.ingest.Ingestion
+import dev.tribeknows.engine.ingest.SourceStore
+import dev.tribeknows.engine.registry.Registry
+import dev.tribeknows.engine.search.SearchService
+import dev.tribeknows.llm.LlmGateway
+import dev.tribeknows.llm.embed.EmbeddingProvider
+import dev.tribeknows.protocol.EmbeddingSettings
+import dev.tribeknows.protocol.IndexInfo
+import dev.tribeknows.protocol.Project
+import dev.tribeknows.protocol.Scope
+import dev.tribeknows.protocol.Service
+import kotlinx.coroutines.CoroutineScope
+
+/**
+ * Ядро без транспорта: все сервисы и их связи. HTTP API и MCP — тонкие адаптеры над ним.
+ */
+class Engine(
+    val paths: TribePaths,
+    gateway: LlmGateway,
+    val secrets: SecretStore,
+    scope: CoroutineScope,
+    embeddingFactory: ((EmbeddingSettings, String?) -> EmbeddingProvider)? = null,
+) : AutoCloseable {
+    val events = EventBus()
+    val settings = SettingsStore(paths)
+    private val db = Db(paths.registryDb)
+    val registry = Registry(db, events)
+    val sources = SourceStore(db)
+    val history = HistoryStore(db)
+    val indexes = IndexManager(paths)
+    val embeddings = if (embeddingFactory != null) EmbeddingService(settings, secrets, paths, events, embeddingFactory)
+    else EmbeddingService(settings, secrets, paths, events)
+    val ingestion = Ingestion(paths, sources, registry, indexes, embeddings, events, scope)
+    val search = SearchService(registry, indexes, embeddings)
+    val chat = ChatService(settings, secrets, gateway, search, history)
+
+    init {
+        paths.ensureDirs()
+        ingestion.resumeUnfinished()
+    }
+
+    val isBusy: Boolean get() = ingestion.isBusy
+
+    /** Удаляет проект с его сервисами, индексами, копиями документов и историей (FR-1.5). Заметки в репозиториях не трогаются. */
+    fun deleteProject(id: String): Project? {
+        val project = registry.project(id) ?: return null
+        val services = registry.deleteProject(id)
+        services.forEach { ingestion.dropScope(Scope.service(it.id)) }
+        ingestion.dropScope(Scope.project(id))
+        history.deleteProjectChats(id)
+        return project
+    }
+
+    fun deleteService(id: String): Service? {
+        val service = registry.deleteService(id) ?: return null
+        ingestion.dropScope(Scope.service(id))
+        return service
+    }
+
+    /** Все области реестра с состоянием индексов. */
+    fun indexInfo(): List<IndexInfo> {
+        val model = embeddings.modelId
+        val scopes = registry.projects().map { Scope.project(it.id) } + registry.services().map { Scope.service(it.id) }
+        return scopes.map { indexes.info(it, model) }
+    }
+
+    override fun close() {
+        indexes.close()
+        embeddings.close()
+        db.close()
+    }
+}

@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="utf-8"><title>Платёжный сервис</title></head>
+<body>
+<nav><a href="/">Главная</a> · <a href="/docs">Документация</a></nav>
+<h1>Платёжный сервис</h1>
+<p>Платёжный сервис принимает оплату заказов и возвращает деньги клиентам. Сервис написан на Kotlin и Spring Boot.</p>
+<h2>Возвраты</h2>
+<p>Возврат платежа выполняется через платёжный шлюз в течение пяти рабочих дней. Частичный возврат разрешён только для заказов со статусом DELIVERED.</p>
+<ul>
+<li>Полный возврат: endpoint <code>POST /api/v1/refunds</code></li>
+<li>Частичный возврат: поле <code>amount</code> меньше суммы заказа</li>
+</ul>
+<h2>Топики Kafka</h2>
+<table>
+<tr><th>Топик</th><th>Назначение</th></tr>
+<tr><td>payments.refund-requested</td><td>Запрос на возврат</td></tr>
+<tr><td>payments.refund-completed</td><td>Возврат выполнен</td></tr>
+</table>
+<h2>Пример конфигурации</h2>
+<pre>payments:
+  gateway-url: https://pay.example.com
+  refund-timeout: 5d</pre>
+<footer>© Example Corp</footer>
+</body>
+</html>

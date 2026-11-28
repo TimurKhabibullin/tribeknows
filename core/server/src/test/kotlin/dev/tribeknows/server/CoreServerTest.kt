@@ -171,7 +171,7 @@ class CoreServerTest {
     @Test
     fun `busy tracker never reports idle`() {
         var now = 0L
-        val tracker = ActivityTracker { now }
+        val tracker = ActivityTracker(clock = { now })
         now = 10_000_000_000
         assertEquals(10, tracker.idleFor().inWholeSeconds)
         kotlinx.coroutines.runBlocking {

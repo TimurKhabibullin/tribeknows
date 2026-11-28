@@ -1,6 +1,8 @@
 package dev.tribeknows.server
 
 import dev.tribeknows.engine.ChatService
+import dev.tribeknows.engine.Engine
+import dev.tribeknows.engine.registry.RegistryException
 import dev.tribeknows.engine.SecretStore
 import dev.tribeknows.engine.SettingsStore
 import dev.tribeknows.protocol.ApiPaths
@@ -39,12 +41,14 @@ import java.security.MessageDigest
 class ApiContext(
     val version: String,
     val token: String,
-    val settings: SettingsStore,
-    val secrets: SecretStore,
-    val chat: ChatService,
+    val engine: Engine,
     val activity: ActivityTracker,
     val requestShutdown: () -> Unit,
 ) {
+    val settings: SettingsStore get() = engine.settings
+    val secrets: SecretStore get() = engine.secrets
+    val chat: ChatService get() = engine.chat
+
     val startedAtNanos: Long = System.nanoTime()
 }
 
@@ -66,6 +70,12 @@ private fun bearerAuth(token: String, activity: ActivityTracker) = createApplica
 fun Application.tribeModule(ctx: ApiContext) {
     install(ContentNegotiation) { json(TribeJson) }
     install(StatusPages) {
+        exception<RegistryException> { call, cause ->
+            call.respond(HttpStatusCode.BadRequest, ErrorResponse(cause.message ?: "Некорректный запрос"))
+        }
+        exception<IllegalArgumentException> { call, cause ->
+            call.respond(HttpStatusCode.BadRequest, ErrorResponse(cause.message ?: "Некорректный запрос"))
+        }
         exception<BadRequestException> { call, cause ->
             call.respond(HttpStatusCode.BadRequest, ErrorResponse(cause.message ?: "Некорректный запрос"))
         }
@@ -77,11 +87,13 @@ fun Application.tribeModule(ctx: ApiContext) {
     install(bearerAuth(ctx.token, ctx.activity))
 
     routing {
+        knowledgeRoutes(ctx.engine)
+
         get(ApiPaths.HEALTH) {
             call.respond(
                 HealthResponse(
                     version = ctx.version,
-                    state = if (ctx.activity.isBusy) CoreState.BUSY else CoreState.READY,
+                    state = if (ctx.activity.isBusy || ctx.engine.isBusy) CoreState.BUSY else CoreState.READY,
                     uptimeSeconds = (System.nanoTime() - ctx.startedAtNanos) / 1_000_000_000,
                 )
             )
@@ -100,6 +112,7 @@ fun Application.tribeModule(ctx: ApiContext) {
         put(ApiPaths.SETTINGS) {
             val settings = call.receive<Settings>()
             ctx.settings.put(settings)
+            // Ключ эмбеддингов мог измениться вместе с настройками — модель пересоздастся при следующем обращении
             call.respond(settings)
         }
 

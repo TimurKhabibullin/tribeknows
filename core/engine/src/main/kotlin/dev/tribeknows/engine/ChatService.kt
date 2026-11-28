@@ -1,25 +1,39 @@
 package dev.tribeknows.engine
 
+import dev.tribeknows.engine.answer.Prompts
+import dev.tribeknows.engine.history.HistoryStore
+import dev.tribeknows.engine.search.SearchService
 import dev.tribeknows.llm.LlmEvent
 import dev.tribeknows.llm.LlmException
 import dev.tribeknows.llm.LlmGateway
 import dev.tribeknows.llm.LlmRequest
 import dev.tribeknows.protocol.ChatEvent
+import dev.tribeknows.protocol.ChatMessage
 import dev.tribeknows.protocol.ChatRequest
+import dev.tribeknows.protocol.ChatRole
+import dev.tribeknows.protocol.Citation
+import dev.tribeknows.protocol.ModelRole
 import dev.tribeknows.protocol.ModelSettings
 import dev.tribeknows.protocol.ProviderTestResponse
+import dev.tribeknows.protocol.SearchHit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.toList
 
 /**
- * Диалог с моделью. На этапе 0 — без поиска по базе знаний:
- * вопрос уходит выбранной модели как есть.
+ * Диалог с моделью. С проектом в запросе ответ строится по базе знаний со ссылками (FR-6.1, 6.2),
+ * без проекта — обычный разговор с моделью.
  */
 class ChatService(
     private val settings: SettingsStore,
     private val secrets: SecretStore,
     private val gateway: LlmGateway,
+    private val search: SearchService? = null,
+    private val history: HistoryStore? = null,
+    /** Порог косинусной близости, ниже которого найденное считается нерелевантным. */
+    private val relevanceThreshold: (String) -> Double = ::defaultThreshold,
 ) {
     /** Ошибки не бросаются наружу, а приходят последним событием [ChatEvent.Error]. */
     fun chat(request: ChatRequest): Flow<ChatEvent> = flow {
@@ -28,32 +42,136 @@ class ChatService(
             emit(ChatEvent.Error("Модель не выбрана. Откройте Settings → Tools → TribeKnows и укажите провайдера и модель."))
             return@flow
         }
-        if (request.messages.isEmpty()) {
+        val question = request.messages.lastOrNull { it.role == ChatRole.USER }?.text?.trim()
+        if (question.isNullOrEmpty()) {
             emit(ChatEvent.Error("Пустой запрос"))
             return@flow
         }
+        val chatId = history?.let { h ->
+            val id = request.chatId?.takeIf { h.chat(it) != null } ?: h.createChat(request.projectId, question).id
+            h.append(id, ChatRole.USER, question)
+            emit(ChatEvent.Started(id))
+            id
+        }
         try {
-            gateway.chatStream(LlmRequest(model, secrets.apiKey(model.provider), request.messages, SYSTEM_PROMPT))
-                .collect { event ->
-                    when (event) {
-                        is LlmEvent.Delta -> emit(ChatEvent.Delta(event.text))
-                        is LlmEvent.Done -> emit(ChatEvent.Done(event.usage, event.model))
-                    }
-                }
+            if (request.projectId != null || request.serviceId != null) grounded(request, model, question, chatId)
+            else plain(request, model, chatId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: LlmException) {
             emit(ChatEvent.Error(e.message ?: "Ошибка модели"))
+        } catch (e: Exception) {
+            emit(ChatEvent.Error(e.message ?: e.javaClass.simpleName))
         }
     }
 
-    /** [apiKey] позволяет проверить ещё не сохранённый ключ; он нигде не запоминается. */
+    private suspend fun FlowCollector<ChatEvent>.plain(request: ChatRequest, model: ModelSettings, chatId: String?) {
+        val answer = StringBuilder()
+        stream(LlmRequest(model, key(model), trimHistory(request.messages), Prompts.PLAIN_SYSTEM), answer, request, model)
+        chatId?.let { history?.append(it, ChatRole.ASSISTANT, answer.toString()) }
+    }
+
+    private suspend fun FlowCollector<ChatEvent>.grounded(request: ChatRequest, model: ModelSettings, question: String, chatId: String?) {
+        val search = this@ChatService.search ?: throw IllegalStateException("Поиск недоступен")
+        val scopes = search.scopesFor(request.projectId, request.serviceId)
+        val standalone = standaloneQuestion(request, model, question)
+        val result = search.search(standalone, scopes, limit = FRAGMENTS)
+        val threshold = relevanceThreshold(settings.get().embeddings.id)
+        // Найденное считается относящимся к вопросу, если близко по смыслу или содержит большую часть его слов
+        val relevant = if ((result.bestSimilarity ?: 0.0) >= threshold) result.hits
+        else result.hits.filter { (it.termCoverage ?: 0.0) >= MIN_TERM_COVERAGE }
+
+        if (relevant.isEmpty()) {
+            // Отказ до вызова модели: ничего похожего не найдено (FR-6.2)
+            val text = if (result.hits.isEmpty() && result.bestSimilarity == null) Prompts.emptyBase(question) else Prompts.refusal(question)
+            emit(ChatEvent.Retrieved(0, scopes.map { it.scope.toString() }))
+            emit(ChatEvent.Delta(text))
+            emit(ChatEvent.Done(null, null))
+            chatId?.let { history?.append(it, ChatRole.ASSISTANT, text) }
+            return
+        }
+        val fragments = fitBudget(relevant)
+        emit(ChatEvent.Retrieved(fragments.size, scopes.map { it.scope.toString() }))
+
+        val messages = trimHistory(request.messages.dropLast(1)) + ChatMessage(ChatRole.USER, Prompts.groundedUser(question, fragments))
+        val answer = StringBuilder()
+        stream(LlmRequest(model, key(model), messages, Prompts.GROUNDED_SYSTEM), answer, request, model, beforeDone = {
+            val (citations, invalid) = citations(answer.toString(), fragments)
+            emit(ChatEvent.Citations(citations, invalid))
+            chatId?.let { history?.append(it, ChatRole.ASSISTANT, answer.toString(), citations) }
+        })
+    }
+
+    /** Потоковая передача ответа; [beforeDone] выполняется после текста и до события завершения. */
+    private suspend fun FlowCollector<ChatEvent>.stream(
+        llm: LlmRequest,
+        answer: StringBuilder,
+        request: ChatRequest,
+        model: ModelSettings,
+        beforeDone: suspend FlowCollector<ChatEvent>.() -> Unit = {},
+    ) {
+        var done: LlmEvent.Done? = null
+        gateway.chatStream(llm).collect { event ->
+            when (event) {
+                is LlmEvent.Delta -> {
+                    answer.append(event.text)
+                    emit(ChatEvent.Delta(event.text))
+                }
+                is LlmEvent.Done -> done = event
+            }
+        }
+        beforeDone()
+        history?.recordUsage(request.projectId, request.role, done?.model ?: model.model, done?.usage?.inputTokens, done?.usage?.outputTokens)
+        emit(ChatEvent.Done(done?.usage, done?.model))
+    }
+
+    /** Вопрос с учётом диалога: «а как его отменить?» → «как отменить возврат платежа?». */
+    private suspend fun standaloneQuestion(request: ChatRequest, model: ModelSettings, question: String): String {
+        val previous = request.messages.dropLast(1)
+        if (previous.none { it.role == ChatRole.ASSISTANT }) return question
+        val dialog = trimHistory(previous).joinToString("\n") { "${if (it.role == ChatRole.USER) "Пользователь" else "Ассистент"}: ${it.text.take(600)}" }
+        val rewrite = runCatching {
+            gateway.chatStream(LlmRequest(model.copy(maxOutputTokens = 200), key(model),
+                listOf(ChatMessage(ChatRole.USER, "Диалог:\n$dialog\n\nПоследний вопрос: $question")), Prompts.rewriteSystem()))
+                .toList().filterIsInstance<LlmEvent.Delta>().joinToString("") { it.text }.trim()
+        }.getOrNull()
+        return rewrite?.takeIf { it.isNotBlank() && it.length < 500 } ?: question
+    }
+
+    private fun fitBudget(hits: List<SearchHit>): List<SearchHit> {
+        var used = 0
+        return hits.takeWhile { h ->
+            used += h.text.length
+            used <= MAX_CONTEXT_CHARS || h === hits.first()
+        }
+    }
+
+    private fun trimHistory(messages: List<ChatMessage>): List<ChatMessage> = messages.takeLast(MAX_HISTORY)
+
+    private fun key(model: ModelSettings) = secrets.apiKey(model.provider)
+
+    /** Проверка подключения. [apiKey] позволяет проверить ещё не сохранённый ключ; он нигде не запоминается. */
     suspend fun testProvider(model: ModelSettings, apiKey: String? = null): ProviderTestResponse =
         gateway.test(model, apiKey?.takeIf { it.isNotBlank() } ?: secrets.apiKey(model.provider))
 
     companion object {
-        const val SYSTEM_PROMPT =
-            "Ты TribeKnows — помощник разработчика внутри IntelliJ IDEA. " +
-                "Отвечай кратко и по делу, на языке вопроса. Код оформляй блоками Markdown."
+        const val FRAGMENTS = 8
+        const val MAX_CONTEXT_CHARS = 14_000
+        const val MAX_HISTORY = 8
+        const val MIN_TERM_COVERAGE = 0.5
+        private val CITATION = Regex("""\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)]""")
+
+        /** Номера источников из ответа: существующие превращаются в ссылки, остальные отмечаются как неверные. */
+        fun citations(answer: String, fragments: List<SearchHit>): Pair<List<Citation>, List<Int>> {
+            val numbers = CITATION.findAll(answer).flatMap { m -> m.groupValues[1].split(',', ';').mapNotNull { it.trim().toIntOrNull() } }.distinct().toList()
+            val valid = numbers.filter { it in 1..fragments.size }.sorted()
+            return valid.map { Citation(it, fragments[it - 1].link) } to numbers.filterNot { it in 1..fragments.size }
+        }
+
+        /** У моделей e5 близость даже несвязанных текстов высокая, поэтому порог выше. */
+        fun defaultThreshold(modelId: String): Double = when {
+            "e5" in modelId -> 0.80
+            else -> 0.35
+        }
     }
 }

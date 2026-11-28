@@ -1,5 +1,7 @@
 package dev.tribeknows.engine
 
+import dev.tribeknows.protocol.Scope
+import dev.tribeknows.protocol.ScopeKind
 import dev.tribeknows.protocol.TribeHome
 import java.nio.file.Files
 import java.nio.file.Path
@@ -12,6 +14,16 @@ class TribePaths(val home: Path) {
     val runDir: Path get() = descriptorFile.parent
     val lockFile: Path get() = runDir.resolve("core.lock")
     val logDir: Path get() = TribeHome.logDir(home)
+    val registryDb: Path get() = home.resolve("registry.db")
+    val modelsDir: Path get() = home.resolve("models")
+
+    fun scopeDir(scope: Scope): Path = when (scope.kind) {
+        ScopeKind.PROJECT -> home.resolve("projects").resolve(scope.id)
+        ScopeKind.SERVICE -> home.resolve("services").resolve(scope.id)
+    }
+
+    fun indexDir(scope: Scope): Path = scopeDir(scope).resolve("index")
+    fun sourcesDir(scope: Scope): Path = scopeDir(scope).resolve("sources")
 
     /**
      * Создаёт каталоги. Каталог `run` с токеном ядра закрывается для всех, кроме владельца,

@@ -1,0 +1,148 @@
+package dev.tribeknows.engine.search
+
+import dev.tribeknows.engine.EmbeddingService
+import dev.tribeknows.engine.index.Analyzers
+import dev.tribeknows.engine.index.IndexManager
+import dev.tribeknows.engine.index.StoredChunk
+import dev.tribeknows.engine.registry.Registry
+import dev.tribeknows.engine.registry.RegistryException
+import dev.tribeknows.protocol.Scope
+import dev.tribeknows.protocol.ScopeKind
+import dev.tribeknows.protocol.SearchHit
+import dev.tribeknows.protocol.SourceKind
+import dev.tribeknows.protocol.SourceLink
+import org.slf4j.LoggerFactory
+
+/** Область поиска с весом: результаты своего сервиса важнее общих (FR-5.3). */
+data class WeightedScope(val scope: Scope, val weight: Double, val serviceName: String? = null)
+
+data class SearchResult(
+    val hits: List<SearchHit>,
+    /** Наибольшая косинусная близость среди векторных результатов. */
+    val bestSimilarity: Double?,
+    val scopes: List<WeightedScope>,
+)
+
+/**
+ * Гибридный поиск (FR-6.3): в каждой области векторный поиск и BM25 по 30 лучших,
+ * объединение рангов RRF с k = 60 и весами областей, склейка соседних фрагментов.
+ */
+class SearchService(
+    private val registry: Registry,
+    private val indexes: IndexManager,
+    private val embeddings: EmbeddingService,
+) {
+    private val log = LoggerFactory.getLogger(SearchService::class.java)
+
+    fun scopesFor(projectId: String?, serviceId: String?, explicit: List<Scope> = emptyList()): List<WeightedScope> {
+        if (explicit.isNotEmpty()) return explicit.map { WeightedScope(it, if (it.kind == ScopeKind.SERVICE) 1.0 else PROJECT_WEIGHT, serviceName(it)) }
+        if (serviceId != null) {
+            val service = registry.service(serviceId) ?: throw RegistryException("Сервис не найден")
+            return listOf(
+                WeightedScope(Scope.service(service.id), 1.0, service.name),
+                WeightedScope(Scope.project(service.projectId), PROJECT_WEIGHT),
+            )
+        }
+        if (projectId != null) {
+            registry.project(projectId) ?: throw RegistryException("Проект не найден")
+            // Весь проект (FR-5.4): общие документы и все его сервисы
+            return listOf(WeightedScope(Scope.project(projectId), 1.0)) +
+                registry.services(projectId).map { WeightedScope(Scope.service(it.id), PROJECT_WEIGHT, it.name) }
+        }
+        return emptyList()
+    }
+
+    fun search(query: String, scopes: List<WeightedScope>, limit: Int = 10): SearchResult {
+        val existing = scopes.mapNotNull { ws -> indexes.existing(ws.scope)?.let { ws to it } }
+        if (existing.isEmpty() || query.isBlank()) return SearchResult(emptyList(), null, scopes)
+
+        val currentModel = embeddings.modelId
+        val needVector = existing.any { (_, idx) -> idx.meta.embeddingModel == currentModel && idx.chunkCount > 0 }
+        val queryVector = if (needVector) {
+            runCatching { embeddings.current().embedQuery(query) }
+                .onFailure { log.warn("Векторный поиск недоступен: {}", it.message) }
+                .getOrNull()
+        } else null
+
+        data class Candidate(val ws: WeightedScope, val chunk: StoredChunk, var score: Double, var vectorRank: Int?, var textRank: Int?, var similarity: Double?)
+
+        val candidates = LinkedHashMap<String, Candidate>()
+        var best: Double? = null
+        for ((ws, index) in existing) {
+            if (queryVector != null && index.meta.embeddingModel == currentModel) {
+                index.searchVector(queryVector, CANDIDATES).forEachIndexed { rank, c ->
+                    // Lucene отдаёт (1 + cos) / 2 для косинусной близости
+                    val sim = 2.0 * c.score - 1.0
+                    best = maxOf(best ?: sim, sim)
+                    val cand = candidates.getOrPut(c.chunkId) { Candidate(ws, c, 0.0, null, null, null) }
+                    cand.score += ws.weight / (RRF_K + rank + 1)
+                    cand.vectorRank = rank + 1
+                    cand.similarity = sim
+                }
+            }
+            index.searchText(query, CANDIDATES).forEachIndexed { rank, c ->
+                val cand = candidates.getOrPut(c.chunkId) { Candidate(ws, c, 0.0, null, null, null) }
+                cand.score += ws.weight / (RRF_K + rank + 1)
+                cand.textRank = rank + 1
+            }
+        }
+
+        val ranked = candidates.values.sortedByDescending { it.score }.take(limit * 2)
+        val queryTerms = Analyzers.terms(query)
+        // Соседние фрагменты одного источника склеиваются: модель получает связный текст
+        val used = HashSet<String>()
+        val hits = ArrayList<SearchHit>()
+        for (cand in ranked) {
+            if (cand.chunk.chunkId in used) continue
+            // Склеиваются только фрагменты одной страницы, иначе ссылка указала бы не ту страницу
+            val run = ranked.filter {
+                it.chunk.sourceId == cand.chunk.sourceId && kotlin.math.abs(it.chunk.ordinal - cand.chunk.ordinal) == 1 &&
+                    it.chunk.chunkId !in used && it.chunk.page == cand.chunk.page
+            }
+            val group = (listOf(cand) + run).sortedBy { it.chunk.ordinal }
+            group.forEach { used += it.chunk.chunkId }
+            val first = group.first().chunk
+            val last = group.last().chunk
+            hits += SearchHit(
+                chunkId = cand.chunk.chunkId,
+                scope = cand.ws.scope,
+                link = SourceLink(
+                    kind = SourceKind.valueOf(first.kind),
+                    sourceId = first.sourceId,
+                    path = first.path,
+                    title = first.title,
+                    headingPath = first.headingPath,
+                    page = first.page,
+                    lineStart = first.lineStart,
+                    lineEnd = last.lineEnd ?: first.lineEnd,
+                    serviceName = cand.ws.serviceName,
+                ),
+                text = group.joinToString("\n\n") { it.chunk.text },
+                score = cand.score,
+                vectorRank = cand.vectorRank,
+                textRank = cand.textRank,
+                termCoverage = if (queryTerms.isEmpty()) 0.0
+                else Analyzers.terms(group.joinToString(" ") { it.chunk.headingPath.joinToString(" ") + " " + it.chunk.text }).let { t ->
+                    // Совпадение по любой из морфологий: русской или английской
+                    val ru = queryTerms.filter { it.startsWith(Analyzers.TEXT_RU) }
+                    val en = queryTerms.filter { it.startsWith(Analyzers.TEXT_EN) }
+                    maxOf(fraction(ru, t), fraction(en, t))
+                },
+            )
+            if (hits.size >= limit) break
+        }
+        return SearchResult(hits, best, scopes)
+    }
+
+    private fun fraction(query: List<String>, chunk: Set<String>): Double =
+        if (query.isEmpty()) 0.0 else query.count { it in chunk }.toDouble() / query.size
+
+    private fun serviceName(scope: Scope): String? =
+        if (scope.kind == ScopeKind.SERVICE) registry.service(scope.id)?.name else null
+
+    companion object {
+        const val RRF_K = 60
+        const val CANDIDATES = 30
+        const val PROJECT_WEIGHT = 0.9
+    }
+}

@@ -1,8 +1,8 @@
 <configuration>
     <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
-        <file>${tribe.log.dir:-.}/core.log</file>
+        <file>${tribe.log.dir:-.}/${tribe.log.name:-core}.log</file>
         <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
-            <fileNamePattern>${tribe.log.dir:-.}/core.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <fileNamePattern>${tribe.log.dir:-.}/${tribe.log.name:-core}.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
             <maxFileSize>10MB</maxFileSize>
             <maxHistory>7</maxHistory>
             <totalSizeCap>100MB</totalSizeCap>

@@ -12,6 +12,7 @@ dependencies {
     implementation(libs.ktor.server.status.pages)
     implementation(libs.ktor.serialization.json)
     implementation(libs.logback)
+    implementation(libs.mcp.server)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.coroutines.test)
     testRuntimeOnly(libs.junit.launcher)
@@ -35,3 +36,7 @@ val generateVersion = tasks.register("generateVersion") {
     }
 }
 sourceSets.main { resources.srcDir(generateVersion) }
+
+tasks.test {
+    systemProperty("tribe.testdata", rootProject.file("testdata").absolutePath)
+}

@@ -68,11 +68,31 @@ data class ModelSettings(
     val maxOutputTokens: Int? = null,
 )
 
+/** Провайдер эмбеддингов (FR-9.3). LOCAL — встроенная модель ONNX, скачивается при первом запуске. */
+@Serializable
+enum class EmbeddingProviderKind { LOCAL, OLLAMA, OPENAI, GEMINI, OPENAI_COMPATIBLE }
+
+@Serializable
+data class EmbeddingSettings(
+    val provider: EmbeddingProviderKind = EmbeddingProviderKind.LOCAL,
+    /** Для LOCAL — имя встроенной модели, для остальных — имя модели у провайдера. */
+    val model: String = DEFAULT_LOCAL_MODEL,
+    val baseUrl: String? = null,
+) {
+    /** Идентификатор, который записывается в метаданные индекса. */
+    val id: String get() = "${provider.name.lowercase()}:$model"
+
+    companion object {
+        const val DEFAULT_LOCAL_MODEL = "multilingual-e5-small"
+    }
+}
+
 @Serializable
 data class Settings(
     val chat: ModelSettings? = null,
     val codegen: ModelSettings? = null,
     val analysis: ModelSettings? = null,
+    val embeddings: EmbeddingSettings = EmbeddingSettings(),
 ) {
     /** Модель для роли; если роль не настроена — используется модель чата. */
     fun forRole(role: ModelRole): ModelSettings? = when (role) {
@@ -110,6 +130,11 @@ data class ChatMessage(val role: ChatRole, val text: String)
 data class ChatRequest(
     val messages: List<ChatMessage>,
     val role: ModelRole = ModelRole.CHAT,
+    /** С проектом ответ строится по базе знаний со ссылками; без него — обычный диалог с моделью. */
+    val projectId: String? = null,
+    val serviceId: String? = null,
+    /** Диалог в истории, к которому относится запрос. Без него создаётся новый. */
+    val chatId: String? = null,
 )
 
 @Serializable
@@ -118,6 +143,21 @@ data class TokenUsage(val inputTokens: Int? = null, val outputTokens: Int? = nul
 /** События потокового ответа. В SSE каждое событие — строка `data:` с JSON. */
 @Serializable
 sealed interface ChatEvent {
+    /** Первое событие: идентификатор диалога в истории. */
+    @Serializable
+    @SerialName("started")
+    data class Started(val chatId: String) : ChatEvent
+
+    /** Найденные фрагменты переданы модели; ответ ещё не начался. */
+    @Serializable
+    @SerialName("retrieved")
+    data class Retrieved(val fragments: Int, val scopes: List<String>) : ChatEvent
+
+    /** Ссылки на источники, которые модель указала в ответе. [invalid] — номера, которых не было среди фрагментов. */
+    @Serializable
+    @SerialName("citations")
+    data class Citations(val citations: List<Citation>, val invalid: List<Int> = emptyList()) : ChatEvent
+
     @Serializable
     @SerialName("delta")
     data class Delta(val text: String) : ChatEvent

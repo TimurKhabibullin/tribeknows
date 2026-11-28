@@ -1,0 +1,210 @@
+package dev.tribeknows.engine.registry
+
+import com.charleskorn.kaml.Yaml
+import com.charleskorn.kaml.YamlConfiguration
+import dev.tribeknows.engine.EventBus
+import dev.tribeknows.engine.db.Db
+import dev.tribeknows.engine.db.long
+import dev.tribeknows.engine.db.str
+import dev.tribeknows.protocol.CoreEvent
+import dev.tribeknows.protocol.DiscoverResponse
+import dev.tribeknows.protocol.ModuleCandidate
+import dev.tribeknows.protocol.Project
+import dev.tribeknows.protocol.Service
+import dev.tribeknows.protocol.ServiceKind
+import dev.tribeknows.protocol.ServiceYaml
+import org.slf4j.LoggerFactory
+import java.nio.file.Files
+import java.nio.file.Path
+import java.sql.ResultSet
+
+class RegistryException(message: String) : RuntimeException(message)
+
+/** Проекты и сервисы (FR-1.1–1.3). */
+class Registry(private val db: Db, private val events: EventBus) {
+    private val log = LoggerFactory.getLogger(Registry::class.java)
+    private val yaml = Yaml(configuration = YamlConfiguration(strictMode = false, encodeDefaults = false))
+
+    // ---------- Проекты ----------
+
+    fun projects(): List<Project> = db.query("SELECT * FROM project", map = ::project).sortedBy { it.name.lowercase() }
+
+    fun project(id: String): Project? = db.queryOne("SELECT * FROM project WHERE id = ?", id, map = ::project)
+
+    /** Сравнение без учёта регистра в Kotlin: NOCASE в SQLite работает только для латиницы. */
+    fun projectByName(name: String): Project? = projects().firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+
+    /** Проект по идентификатору или имени — так удобнее внешним агентам через MCP. */
+    fun findProject(idOrName: String): Project? = project(idOrName) ?: projectByName(idOrName)
+
+    fun createProject(name: String): Project {
+        val clean = validName(name)
+        if (projectByName(clean) != null) throw RegistryException("Проект «$clean» уже существует")
+        val p = Project(Db.newId(), clean, System.currentTimeMillis())
+        db.update("INSERT INTO project(id, name, created_at) VALUES (?, ?, ?)", p.id, p.name, p.createdAt)
+        events.emit(CoreEvent.RegistryChanged)
+        return p
+    }
+
+    fun renameProject(id: String, name: String): Project {
+        val clean = validName(name)
+        val existing = project(id) ?: throw RegistryException("Проект не найден")
+        projectByName(clean)?.let { if (it.id != id) throw RegistryException("Проект «$clean» уже существует") }
+        db.update("UPDATE project SET name = ? WHERE id = ?", clean, id)
+        events.emit(CoreEvent.RegistryChanged)
+        return existing.copy(name = clean)
+    }
+
+    /** Удаляет запись; индексы и копии документов удаляет вызывающий (FR-1.5). */
+    fun deleteProject(id: String): List<Service> {
+        val services = services(id)
+        db.update("DELETE FROM project WHERE id = ?", id)
+        events.emit(CoreEvent.RegistryChanged)
+        return services
+    }
+
+    // ---------- Сервисы ----------
+
+    fun services(projectId: String? = null): List<Service> =
+        (if (projectId == null) db.query("SELECT * FROM service", map = ::service)
+        else db.query("SELECT * FROM service WHERE project_id = ?", projectId, map = ::service)).sortedBy { it.name.lowercase() }
+
+    fun service(id: String): Service? = db.queryOne("SELECT * FROM service WHERE id = ?", id, map = ::service)
+
+    fun findService(idOrName: String, projectId: String? = null): Service? =
+        service(idOrName) ?: services(projectId).firstOrNull { it.name.equals(idOrName.trim(), ignoreCase = true) }
+
+    fun serviceByRoot(root: Path): Service? =
+        db.queryOne("SELECT * FROM service WHERE root_path = ?", normalize(root).toString(), map = ::service)
+
+    fun createService(
+        projectId: String,
+        name: String,
+        rootPath: String,
+        kind: ServiceKind,
+        writeServiceYaml: Boolean = true,
+        id: String? = null,
+    ): Service {
+        val project = project(projectId) ?: throw RegistryException("Проект не найден")
+        val root = normalize(Path.of(rootPath))
+        if (!Files.isDirectory(root)) throw RegistryException("Папка не найдена: $root")
+        serviceByRoot(root)?.let { throw RegistryException("Папка уже зарегистрирована как сервис «${it.name}»") }
+        val clean = validName(name)
+        if (services(projectId).any { it.name.equals(clean, ignoreCase = true) }) {
+            throw RegistryException("В проекте «${project.name}» уже есть сервис «$clean»")
+        }
+        val s = Service(id?.takeIf { service(it) == null } ?: Db.newId(), projectId, clean, root.toString(), kind, System.currentTimeMillis())
+        db.update(
+            "INSERT INTO service(id, project_id, name, root_path, kind, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            s.id, s.projectId, s.name, s.rootPath, s.kind, s.createdAt,
+        )
+        if (writeServiceYaml) {
+            runCatching { writeServiceYaml(root, ServiceYaml(s.name, project.name, s.id)) }
+                .onFailure { log.warn("Не удалось записать service.yaml в {}: {}", root, it.message) }
+        }
+        events.emit(CoreEvent.RegistryChanged)
+        return s
+    }
+
+    fun deleteService(id: String): Service? {
+        val s = service(id) ?: return null
+        db.update("DELETE FROM service WHERE id = ?", id)
+        events.emit(CoreEvent.RegistryChanged)
+        return s
+    }
+
+    /** Сервис, которому принадлежит путь: самый глубокий корень, содержащий его (FR-8.2). */
+    fun resolveService(path: Path): Service? {
+        val target = normalize(path)
+        return services().filter { target.startsWith(Path.of(it.rootPath)) }.maxByOrNull { it.rootPath.length }
+    }
+
+    // ---------- Автоопределение ----------
+
+    fun discover(path: Path): DiscoverResponse {
+        val root = normalize(path)
+        if (!Files.isDirectory(root)) throw RegistryException("Папка не найдена: $root")
+        val serviceYaml = readServiceYaml(root)
+        val modules = BuildModules.find(root).map { (name, dir) ->
+            ModuleCandidate(name, dir.toString(), serviceByRoot(dir))
+        }
+        return DiscoverResponse(
+            rootPath = root.toString(),
+            suggestedName = serviceYaml?.name ?: root.fileName?.toString() ?: "service",
+            serviceYaml = serviceYaml,
+            registered = serviceByRoot(root),
+            modules = modules,
+        )
+    }
+
+    /**
+     * Регистрирует сервис по `.tribe/service.yaml`, если он ещё не известен (FR-1.2).
+     * Проект создаётся по имени из файла, если его нет.
+     */
+    fun autoRegister(root: Path): Service? {
+        val dir = normalize(root)
+        serviceByRoot(dir)?.let { return it }
+        val yamlData = readServiceYaml(dir) ?: return null
+        val project = projectByName(yamlData.project) ?: createProject(yamlData.project)
+        val name = yamlData.name.takeIf { n -> services(project.id).none { it.name.equals(n, true) } }
+            ?: "${yamlData.name}-${dir.fileName}"
+        log.info("Сервис «{}» подхвачен из {}", name, dir)
+        return createService(project.id, name, dir.toString(), kindOf(dir), writeServiceYaml = false, id = yamlData.id)
+    }
+
+    private fun kindOf(dir: Path): ServiceKind =
+        if (Files.isDirectory(dir.resolve(".git"))) ServiceKind.REPOSITORY else ServiceKind.MODULE
+
+    fun readServiceYaml(root: Path): ServiceYaml? {
+        val file = root.resolve(".tribe").resolve("service.yaml")
+        if (!Files.isRegularFile(file)) return null
+        return runCatching { yaml.decodeFromString(ServiceYaml.serializer(), Files.readString(file)) }
+            .onFailure { log.warn("Не удалось прочитать {}: {}", file, it.message) }
+            .getOrNull()
+    }
+
+    private fun writeServiceYaml(root: Path, data: ServiceYaml) {
+        val dir = root.resolve(".tribe")
+        Files.createDirectories(dir)
+        Files.writeString(
+            dir.resolve("service.yaml"),
+            "# Описание сервиса для TribeKnows. Файл можно хранить в git.\n" + yaml.encodeToString(ServiceYaml.serializer(), data),
+        )
+        GitExclude.ensureExcluded(root, ".tribe/")
+    }
+
+    // ---------- Вспомогательное ----------
+
+    private fun validName(name: String): String {
+        val clean = name.trim()
+        if (clean.isEmpty()) throw RegistryException("Имя не может быть пустым")
+        if (clean.length > 100) throw RegistryException("Имя длиннее 100 символов")
+        return clean
+    }
+
+    private fun project(rs: ResultSet) = Project(rs.str("id"), rs.str("name"), rs.long("created_at"))
+
+    private fun service(rs: ResultSet) = Service(
+        id = rs.str("id"),
+        projectId = rs.str("project_id"),
+        name = rs.str("name"),
+        rootPath = rs.str("root_path"),
+        kind = ServiceKind.valueOf(rs.str("kind")),
+        createdAt = rs.long("created_at"),
+    )
+
+    companion object {
+        /**
+         * Канонический путь: ссылки раскрываются у самого глубокого существующего предка
+         * (на macOS /var — ссылка на /private/var), а несуществующий остаток дописывается как есть.
+         */
+        fun normalize(path: Path): Path {
+            val abs = path.toAbsolutePath().normalize()
+            var existing: Path? = abs
+            while (existing != null && !java.nio.file.Files.exists(existing)) existing = existing.parent
+            if (existing == null) return abs
+            val real = runCatching { existing.toRealPath() }.getOrElse { return abs }
+            return real.resolve(existing.relativize(abs)).normalize()
+        }
+    }
+}

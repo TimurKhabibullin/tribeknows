@@ -1,8 +1,9 @@
 package dev.tribeknows.server
 
-import dev.tribeknows.engine.ChatService
+import dev.tribeknows.engine.Engine
+import dev.tribeknows.llm.embed.EmbeddingProvider
+import dev.tribeknows.protocol.EmbeddingSettings
 import dev.tribeknows.engine.SecretStore
-import dev.tribeknows.engine.SettingsStore
 import dev.tribeknows.engine.TribePaths
 import dev.tribeknows.llm.LangChain4jGateway
 import dev.tribeknows.llm.LlmGateway
@@ -45,6 +46,7 @@ class CoreServer(
     private val idleTimeout: Duration = 15.minutes,
     gateway: LlmGateway = LangChain4jGateway(),
     secrets: SecretStore = SecretStore(),
+    embeddingFactory: ((EmbeddingSettings, String?) -> EmbeddingProvider)? = null,
 ) {
     private val log = LoggerFactory.getLogger(CoreServer::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -52,16 +54,12 @@ class CoreServer(
     private val stopLatch = CountDownLatch(1)
 
     val activity = ActivityTracker()
-    private val settings = SettingsStore(paths)
-    private val context = ApiContext(
-        version = version,
-        token = newToken(),
-        settings = settings,
-        secrets = secrets,
-        chat = ChatService(settings, secrets, gateway),
-        activity = activity,
-        requestShutdown = { scope.launch { delay(100); stop() } },
-    )
+    private val token = newToken()
+    private val gateway = gateway
+    private val secrets = secrets
+    private val embeddingFactory = embeddingFactory
+    private var engine: Engine? = null
+    private lateinit var context: ApiContext
 
     private var lockChannel: FileChannel? = null
     private var lock: FileLock? = null
@@ -75,7 +73,14 @@ class CoreServer(
         paths.ensureDirs()
         acquireLock()
         try {
-            val engine = embeddedServer(CIO, port = 0, host = LOOPBACK) { tribeModule(context) }
+            // Ядро открывает реестр и индексы только после блокировки: писатель Lucene может быть один
+            val core = Engine(paths, gateway, secrets, scope, embeddingFactory).also { engine = it }
+            activity.externalBusy = { core.isBusy }
+            context = ApiContext(version, token, core, activity) { scope.launch { delay(100); stop() } }
+            val engine = embeddedServer(CIO, port = 0, host = LOOPBACK) {
+                tribeModule(context)
+                mcpModule(core, version)
+            }
             engine.start(wait = false)
             server = engine
             val port = runBlocking { engine.engine.resolvedConnectors().first().port }
@@ -83,7 +88,7 @@ class CoreServer(
             val d = CoreDescriptor(
                 pid = ProcessHandle.current().pid(),
                 port = port,
-                token = context.token,
+                token = token,
                 version = version,
                 startedAt = System.currentTimeMillis(),
             )
@@ -104,6 +109,7 @@ class CoreServer(
         scope.cancel()
         runCatching { deleteOwnDescriptor() }
         runCatching { server?.stop(gracePeriodMillis = 200, timeoutMillis = 1500) }
+        runCatching { engine?.close() }
         runCatching { lock?.release() }
         runCatching { lockChannel?.close() }
         stopLatch.countDown()
