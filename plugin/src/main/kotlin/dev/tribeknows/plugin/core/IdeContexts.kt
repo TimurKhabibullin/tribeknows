@@ -20,6 +20,7 @@ import dev.tribeknows.protocol.IdeContext
  */
 object IdeContexts {
     private const val MAX_SELECTION = 12_000
+    private val IDENTIFIER = Regex("[A-Za-z_$][\\w$.]*(\\(\\))?")
 
     fun current(project: Project): IdeContext? {
         val editor = FileEditorManager.getInstance(project).selectedTextEditor ?: return null
@@ -32,8 +33,12 @@ object IdeContexts {
         if (!file.isInLocalFileSystem) return@compute null
         val base = project.guessProjectDir()
         val display = base?.let { VfsUtilCore.getRelativePath(file, it) } ?: file.path
-        val selection = editor.selectionModel.takeIf { it.hasSelection() && !it.selectedText.isNullOrBlank() }
-        val caret = editor.caretModel.offset
+        val selected = editor.selectionModel.takeIf { it.hasSelection() && !it.selectedText.isNullOrBlank() }
+        // Выделено одно имя (`OwnerDetails`) — это указание, о чём спрашивают, а не сам код:
+        // модель без кода класса додумывает его поля. Берём класс или файл целиком
+        val focus = selected?.selectedText?.trim()?.takeIf { it.length <= 80 && '\n' !in it && IDENTIFIER.matches(it) }
+        val selection = selected?.takeIf { focus == null }
+        val caret = selected?.selectionStart ?: editor.caretModel.offset
         val psi = PsiDocumentManager.getInstance(project).getPsiFile(document)
         // Без выделения «посмотри код» должно работать: берём весь файл, если он небольшой, иначе класс или метод под курсором
         val range: TextRange? = when {
@@ -50,7 +55,8 @@ object IdeContexts {
             selection = text?.take(MAX_SELECTION),
             selectionStartLine = range?.let { document.getLineNumber(it.startOffset) + 1 },
             selectionEndLine = range?.let { document.getLineNumber(maxOf(it.startOffset, it.endOffset - 1)) + 1 },
-            symbol = psi?.let { symbolAt(it, document, selection?.selectionStart ?: caret) },
+            symbol = psi?.let { symbolAt(it, document, caret) }?.let { found -> if (focus != null && !found.endsWith(focus)) "$found › $focus" else found }
+                ?: focus,
             caretLine = document.getLineNumber(caret) + 1,
             autoSelected = selection == null && text != null,
         )
