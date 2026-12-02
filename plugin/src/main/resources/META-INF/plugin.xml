@@ -45,6 +45,22 @@
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
             <keyboard-shortcut keymap="$default" first-keystroke="control alt shift A"/>
         </action>
+        <group id="TribeKnows.Generate" text="TribeKnows" popup="true" icon="/icons/tribe.svg">
+            <action id="TribeKnows.GenerateTests"
+                    class="dev.tribeknows.plugin.actions.GenerateTestsAction"
+                    text="Сгенерировать тесты"
+                    description="Тесты для класса или метода под курсором в стиле тестов сервиса; перед записью — diff"/>
+            <action id="TribeKnows.GenerateCrud"
+                    class="dev.tribeknows.plugin.actions.GenerateCrudAction"
+                    text="Сгенерировать CRUD для сущности"
+                    description="Репозиторий, сервис, DTO, маппер, контроллер, миграция и тесты — те же слои, что у соседней сущности"/>
+            <action id="TribeKnows.GenerateCode"
+                    class="dev.tribeknows.plugin.actions.GenerateCodeAction"
+                    text="Сгенерировать код…"
+                    description="Генерация по свободному запросу в стиле сервиса"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+        </group>
         <action id="TribeKnows.InitService"
                 class="dev.tribeknows.plugin.actions.InitServiceAction"
                 text="TribeKnows: инициализация и анализ сервиса…"

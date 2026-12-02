@@ -13,6 +13,9 @@ import dev.tribeknows.protocol.ServiceSettingsRequest
 import dev.tribeknows.protocol.ApiPaths
 import dev.tribeknows.protocol.ChatHistory
 import dev.tribeknows.protocol.ChatSummary
+import dev.tribeknows.protocol.GenerateEvent
+import dev.tribeknows.protocol.GenerateRequest
+import dev.tribeknows.protocol.GenerationPaths
 import dev.tribeknows.protocol.CodeIndexInfo
 import dev.tribeknows.protocol.CodePaths
 import dev.tribeknows.protocol.FilesChangedRequest
@@ -114,6 +117,22 @@ class CoreClient(val descriptor: CoreDescriptor) {
             SseParser.parse(stream.bufferedReader()) { data ->
                 onEvent(TribeJson.decodeFromString(ChatEvent.serializer(), data))
             }
+        }
+    }
+
+    /** Потоковая генерация кода (FR-7). Блокирует поток до события Done или Error. */
+    fun generate(request: GenerateRequest, onEvent: (GenerateEvent) -> Unit) {
+        val body = TribeJson.encodeToString(GenerateRequest.serializer(), request)
+        val httpRequest = request(GenerationPaths.GENERATE, null)
+            .header("Accept", "text/event-stream")
+            .POST(HttpRequest.BodyPublishers.ofString(body))
+            .build()
+        val response = http.send(httpRequest, HttpResponse.BodyHandlers.ofInputStream())
+        response.body().use { stream ->
+            if (response.statusCode() !in 200..299) {
+                throw CoreApiException(response.statusCode(), errorMessage(response.statusCode(), stream.readBytes().decodeToString()))
+            }
+            SseParser.parse(stream.bufferedReader()) { data -> onEvent(TribeJson.decodeFromString(GenerateEvent.serializer(), data)) }
         }
     }
 

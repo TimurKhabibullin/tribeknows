@@ -45,3 +45,11 @@ tasks.register<JavaExec>("codeEval") {
     jvmArgs("-Xmx3g")
     workingDir = rootProject.projectDir
 }
+
+// Генерация на настоящей модели: ./gradlew :eval:genBench --args="<папка> TESTS <файл> ollama:gemma3:4b"
+tasks.register<JavaExec>("genBench") {
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dev.tribeknows.eval.GenBenchKt")
+    jvmArgs("-Xmx3g")
+    workingDir = rootProject.projectDir
+}
