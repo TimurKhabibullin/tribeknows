@@ -135,6 +135,24 @@ fun tribeMcpServer(engine: Engine, version: String): Server {
         "Сводка сервиса: назначение и архитектура, стек и версии, пакеты, HTTP-эндпоинты, обработчики сообщений, тесты, состояние индекса кода.",
         schema(props = mapOf("service" to str("Имя или идентификатор сервиса"), "project" to str("Имя или идентификатор проекта"), CWD)),
     ) { a -> tools.serviceContext(a) }
+    val target = "path" to str("Абсолютный путь к файлу класса (для тестов) или сущности (для CRUD)")
+    tool(
+        "generate_tests",
+        "Сгенерировать тесты для класса в стиле сервиса: те же фреймворки, моки и именование, что в существующих тестах. " +
+            "Возвращает набор изменений (путь и полный текст файла), на диск ничего не пишет.",
+        schema(props = mapOf(target, "method" to str("Метод, для которого нужны тесты; без него — весь класс"), "instruction" to str("Пожелания"), CWD), required = listOf("path")),
+    ) { a -> tools.generate(a, dev.tribeknows.protocol.GenerationKind.TESTS) }
+    tool(
+        "generate_crud",
+        "Сгенерировать CRUD-обвязку для сущности: только те слои, что есть у соседней сущности сервиса (репозиторий, сервис, DTO, маппер, контроллер, миграция, тесты). " +
+            "Возвращает набор изменений, на диск ничего не пишет.",
+        schema(props = mapOf(target, "instruction" to str("Пожелания"), CWD), required = listOf("path")),
+    ) { a -> tools.generate(a, dev.tribeknows.protocol.GenerationKind.CRUD) }
+    tool(
+        "generate_code",
+        "Сгенерировать код по свободному запросу в стиле сервиса, с опорой на его заметки и похожий код. Возвращает набор изменений, на диск ничего не пишет.",
+        schema(props = mapOf("instruction" to str("Что сгенерировать"), "path" to str("Открытый файл, если запрос о нём"), "service" to str("Имя или идентификатор сервиса"), CWD), required = listOf("instruction")),
+    ) { a -> tools.generate(a, dev.tribeknows.protocol.GenerationKind.FREE) }
     tool(
         "reindex",
         "Переиндексировать код сервиса с нуля или один документ базы знаний (по идентификатору источника).",
@@ -300,6 +318,24 @@ class McpTools(private val engine: Engine) {
             val notes = engine.analyzer.notes(service.id)
             if (notes.isNotEmpty()) append("\n\n## Заметки\n").append(notes.joinToString("\n") { "- ${it.name}: ${it.path}" })
             else append("\n\nЗаметок нет: анализ сервиса ещё не запускался.")
+        }
+    }
+
+    suspend fun generate(a: JsonObject, kind: dev.tribeknows.protocol.GenerationKind): String {
+        val path = a.string("path")
+        val serviceId = if (path == null) requireService(a).id else a.string("service")?.let { requireService(a).id }
+        val request = dev.tribeknows.protocol.GenerateRequest(kind, serviceId = serviceId, targetPath = path, method = a.string("method"), instruction = a.string("instruction"))
+        val events = engine.codegen.generate(request).toList()
+        events.filterIsInstance<dev.tribeknows.protocol.GenerateEvent.Error>().firstOrNull()?.let { throw McpUserError(it.message) }
+        val set = events.filterIsInstance<dev.tribeknows.protocol.GenerateEvent.Done>().single().changeSet
+        return buildString {
+            append("${set.title}. Файлы ниже не записаны на диск — примените их сами.\n")
+            set.files.forEach { f ->
+                append("\n### ${f.absolutePath} (${if (f.action == dev.tribeknows.protocol.FileAction.CREATE) "новый" else "изменить"}): ${f.purpose}\n")
+                f.problems.forEach { append("Внимание: ").append(it).append('\n') }
+                append("```\n").append(f.content.trimEnd()).append("\n```\n")
+            }
+            if (set.used.isNotEmpty()) append("\nОпиралась на: " + set.used.joinToString { "${it.path} (${it.reason})" })
         }
     }
 

@@ -46,6 +46,7 @@ class Engine(
     val search = SearchService(registry, indexes, embeddings)
     val chat = ChatService(settings, secrets, gateway, search, history, localOnly = ::isLocalOnly)
     val analyzer = ServiceAnalyzer(registry, settings, secrets, gateway, history, code, events, sources, ingestion)
+    val codegen = dev.tribeknows.engine.generate.CodeGenService(registry, settings, secrets, gateway, history, search, ::isLocalOnly)
 
     init {
         paths.ensureDirs()

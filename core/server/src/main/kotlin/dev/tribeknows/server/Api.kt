@@ -134,6 +134,20 @@ fun Application.tribeModule(ctx: ApiContext) {
             call.respond(ctx.activity.track { ctx.chat.testProvider(request.model, request.apiKey) })
         }
 
+        post(dev.tribeknows.protocol.GenerationPaths.GENERATE) {
+            val request = call.receive<dev.tribeknows.protocol.GenerateRequest>()
+            val engine = ctx.engine
+            call.response.header(HttpHeaders.CacheControl, "no-cache")
+            call.respondBytesWriter(contentType = ContentType.Text.EventStream) {
+                ctx.activity.track {
+                    engine.codegen.generate(request).collect { event ->
+                        writeStringUtf8("data: ${TribeJson.encodeToString(dev.tribeknows.protocol.GenerateEvent.serializer(), event)}\n\n")
+                        flush()
+                    }
+                }
+            }
+        }
+
         post(ApiPaths.CHAT) {
             val request = call.receive<ChatRequest>()
             call.response.header(HttpHeaders.CacheControl, "no-cache")

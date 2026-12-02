@@ -176,7 +176,7 @@ class KnowledgeApiTest {
         assertTrue("tribeknows" in init, init)
         val tools = TribeJson.parseToJsonElement(mcp("""{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""")).jsonObject["result"]!!.jsonObject["tools"]!!.jsonArray
         assertEquals(
-            setOf("list_projects", "list_services", "search_knowledge", "ask", "add_document", "ingestion_status", "get_guidelines", "get_service_context", "reindex"),
+            setOf("list_projects", "list_services", "search_knowledge", "ask", "add_document", "ingestion_status", "get_guidelines", "get_service_context", "reindex", "generate_tests", "generate_crud", "generate_code"),
             tools.map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet(),
         )
         val search = mcp("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_knowledge","arguments":{"query":"SEV-1"}}}""")
