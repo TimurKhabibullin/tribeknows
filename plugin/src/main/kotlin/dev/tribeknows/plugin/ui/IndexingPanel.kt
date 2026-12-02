@@ -225,14 +225,52 @@ class IndexingPanel(
         reloadTimer.stop()
     }
 
-    private object ProgressRenderer : TableCellRenderer {
-        private val bar = JProgressBar().apply { isStringPainted = true }
+    /**
+     * Прогресс задачи: текст цветом таблицы и тонкая полоса под ним. Стандартный JProgressBar
+     * в выделенной строке рисует текст почти цветом фона, и его не прочитать.
+     */
+    private object ProgressRenderer : JPanel(), TableCellRenderer {
+        private var fraction = 0.0
+        private var text = ""
+        private var failed = false
+
         override fun getTableCellRendererComponent(table: JTable, value: Any?, isSelected: Boolean, hasFocus: Boolean, row: Int, column: Int): Component {
-            val job = value as? Job ?: return bar
-            bar.maximum = job.total.coerceAtLeast(1)
-            bar.value = job.done + job.failed
-            bar.string = "${job.done + job.failed} из ${job.total}" + if (job.failed > 0) ", ошибок: ${job.failed}" else ""
-            return bar
+            val job = value as? Job
+            val handled = (job?.done ?: 0) + (job?.failed ?: 0)
+            val total = job?.total ?: 0
+            fraction = if (total > 0) handled.toDouble() / total else if (job?.state == JobState.DONE) 1.0 else 0.0
+            failed = (job?.failed ?: 0) > 0
+            text = when {
+                job == null -> ""
+                total == 0 -> if (job.state == JobState.DONE) "готово" else "…"
+                else -> "$handled из $total" + if (job.failed > 0) ", ошибок: ${job.failed}" else ""
+            }
+            background = if (isSelected) table.selectionBackground else table.background
+            foreground = if (isSelected) table.selectionForeground else table.foreground
+            font = table.font
+            return this
+        }
+
+        override fun paintComponent(g: java.awt.Graphics) {
+            val g2 = g.create() as java.awt.Graphics2D
+            try {
+                g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+                g2.color = background
+                g2.fillRect(0, 0, width, height)
+                val pad = JBUI.scale(4)
+                val barHeight = JBUI.scale(3)
+                val barY = height - barHeight - JBUI.scale(2)
+                g2.color = JBColor(0xD5DAE1, 0x3C3F45)
+                g2.fillRoundRect(pad, barY, width - 2 * pad, barHeight, barHeight, barHeight)
+                g2.color = if (failed) JBColor(0xE5A100, 0xD9A343) else JBColor(0x3574F0, 0x548AF7)
+                g2.fillRoundRect(pad, barY, ((width - 2 * pad) * fraction).toInt(), barHeight, barHeight, barHeight)
+                g2.color = foreground
+                g2.font = font
+                val fm = g2.fontMetrics
+                g2.drawString(text, pad, (barY - fm.height) / 2 + fm.ascent)
+            } finally {
+                g2.dispose()
+            }
         }
     }
 
