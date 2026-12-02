@@ -53,3 +53,12 @@ tasks.register<JavaExec>("genBench") {
     jvmArgs("-Xmx3g")
     workingDir = rootProject.projectDir
 }
+
+// Компиляция и прохождение сгенерированных тестов (задача 3.10):
+// ./gradlew :eval:genEval --args="<копия Maven-проекта> testdata/eval/petclinic-gen-classes.txt ollama:gemma3:4b <JAVA_HOME>"
+tasks.register<JavaExec>("genEval") {
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dev.tribeknows.eval.GenEvalKt")
+    jvmArgs("-Xmx3g")
+    workingDir = rootProject.projectDir
+}

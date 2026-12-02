@@ -93,6 +93,7 @@ class CodeGenService(
             emit(GenerateEvent.Planned(prepared.steps.map { it.file }))
 
             val checker = ReferenceCheck(scan)
+            val imports = ImportFixer(scan)
             val done = ArrayList<FileChange>()
             for (step in prepared.steps) {
                 val f = step.file
@@ -106,7 +107,8 @@ class CodeGenService(
                 }.toString()
                 val prompt = if (request.kind == GenerationKind.FIX) GenPrompts.fix(f.path, step.current.orEmpty(), step.problems, lang, material)
                 else GenPrompts.file(prepared.task, prepared.steps.map { it.file }, f, step.current, material, lang)
-                val code = GenPrompts.extractCode(ask(model, service, prompt, GenPrompts.SYSTEM, usage))
+                // Забытые импорты дописываются без модели — по тому, как их импортирует сам сервис
+                val code = imports.fix(f.path, GenPrompts.extractCode(ask(model, service, prompt, GenPrompts.SYSTEM, usage)))
                 checker.addGenerated(f.path, code)
                 val change = FileChange(f.path, scan.root.resolve(f.path).toString(), f.action, f.purpose, code)
                 done += change
