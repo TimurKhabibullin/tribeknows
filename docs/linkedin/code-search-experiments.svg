@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1200" viewBox="0 0 1200 1200">
+  <rect width="1200" height="1200" fill="#0f172a"/>
+  <g font-family="Helvetica Neue, Helvetica, Arial, sans-serif" fill="#f8fafc">
+    <text x="100" y="104" font-size="28" fill="#94a3b8" letter-spacing="2">CODE SEARCH · MEASURED</text>
+    <text x="100" y="176" font-size="56" font-weight="700">My most helpful idea hurt.</text>
+    <text x="100" y="226" font-size="27" fill="#cbd5e1">2 repos · 32 questions each · multilingual-e5-small on CPU, inside the JVM</text>
+    <text x="100" y="316" font-size="28" font-weight="700">What each change did to search quality</text>
+    <text x="1100" y="316" font-size="22" fill="#94a3b8" text-anchor="end">change in MRR, code only</text>
+    <line x1="800" y1="350" x2="800" y2="706" stroke="#475569" stroke-width="2"/>
+    <text x="500" y="376" text-anchor="end" font-size="24">Class comment added to method chunks</text>
+    <text x="500" y="402" text-anchor="end" font-size="20" fill="#94a3b8">TribeKnows</text>
+    <rect x="800.0" y="362" width="99.0" height="30" rx="4" fill="#3987e5"/>
+    <text x="913.0" y="386" font-size="24" font-weight="700">+0.022</text>
+    <text x="500" y="450" text-anchor="end" font-size="24">Identifiers split into words</text>
+    <text x="500" y="476" text-anchor="end" font-size="20" fill="#94a3b8">TribeKnows</text>
+    <rect x="800.0" y="436" width="112.5" height="30" rx="4" fill="#3987e5"/>
+    <text x="926.5" y="460" font-size="24" font-weight="700">+0.025</text>
+    <text x="500" y="524" text-anchor="end" font-size="24">Identifiers split into words</text>
+    <text x="500" y="550" text-anchor="end" font-size="20" fill="#94a3b8">PetClinic</text>
+    <rect x="800.0" y="510" width="49.5" height="30" rx="4" fill="#3987e5"/>
+    <text x="863.5" y="534" font-size="24" font-weight="700">+0.011</text>
+    <text x="500" y="598" text-anchor="end" font-size="24">3x bigger model (e5-base)</text>
+    <text x="500" y="624" text-anchor="end" font-size="20" fill="#94a3b8">PetClinic</text>
+    <rect x="800.0" y="584" width="85.5" height="30" rx="4" fill="#3987e5"/>
+    <text x="899.5" y="608" font-size="24" font-weight="700">+0.019</text>
+    <text x="500" y="672" text-anchor="end" font-size="24">Symbol kind described in words</text>
+    <text x="500" y="698" text-anchor="end" font-size="20" fill="#94a3b8">PetClinic</text>
+    <rect x="539.0" y="658" width="261.0" height="30" rx="4" fill="#e5484d"/>
+    <text x="814" y="682" font-size="24" font-weight="700" fill="#fca5a5">−0.058</text>
+    <text x="910" y="682" font-size="21" fill="#94a3b8">all entities look alike</text>
+    <rect x="100" y="770" width="480" height="250" rx="18" fill="#1e293b"/>
+    <text x="136" y="874" font-size="64" font-weight="700">56% → 84%</text>
+    <text x="136" y="930" font-size="24" fill="#cbd5e1">right file in the top 3 once the repo's</text>
+    <text x="136" y="964" font-size="24" fill="#cbd5e1">own Markdown docs are left out</text>
+    <rect x="620" y="770" width="480" height="250" rx="18" fill="#1e293b"/>
+    <text x="656" y="874" font-size="64" font-weight="700">94% → 100%</text>
+    <text x="656" y="930" font-size="24" fill="#cbd5e1">right file in the top 10 after adding the</text>
+    <text x="656" y="964" font-size="24" fill="#cbd5e1">class comment to each method chunk</text>
+    <text x="100" y="1090" font-size="21" fill="#94a3b8">MRR — mean reciprocal rank of the file that holds the answer.</text>
+    <text x="100" y="1122" font-size="21" fill="#94a3b8">Repos: TribeKnows (Kotlin, 14k lines) and Spring PetClinic Microservices (Java).</text>
+  </g>
+</svg>
