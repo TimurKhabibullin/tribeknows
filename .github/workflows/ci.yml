@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   build:
-    # Три ОС: ядро использует нативные библиотеки и права на файлы, которые ведут себя по-разному
+    # Three OSes: the core uses native libraries and file permissions that behave differently on each
     strategy:
       fail-fast: false
       matrix:

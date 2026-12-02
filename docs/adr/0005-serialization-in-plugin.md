@@ -1,20 +1,20 @@
-# 0005. `kotlinx.serialization` внутри плагина
+# 0005. `kotlinx.serialization` inside the plugin
 
-## Вопрос
+## Question
 
-Плагину IDEA запрещено приносить свои копии стандартной библиотеки Kotlin и корутин. Модуль `protocol` общий для ядра и плагина и использует `kotlinx.serialization`. Не будет ли конфликта с IDE?
+An IDEA plugin may not bring its own copies of the Kotlin standard library and coroutines. The `protocol` module is shared by the core and the plugin and uses `kotlinx.serialization`. Will it conflict with the IDE?
 
-## Проверка
+## Check
 
-- В IDEA 2026.1 есть собственная копия библиотеки (`lib/intellij.libraries.kotlinx.serialization.json.jar`).
-- Плагин поставляет свою: `kotlinx-serialization-core` и `-json` 1.11.0 в каталоге `lib` плагина. Стандартная библиотека и корутины из поставки исключены.
-- Модули `protocol` и `plugin` собираются с уровнем языка и API Kotlin 2.3 — такая версия встроена в IDEA 2026.1.
-- Запуск в настоящей IDEA 2026.1 (`runIde`): плагин прочитал `core.json`, запустил ядро и разобрал ответ `/health`. Ошибок загрузки классов в журнале IDE нет.
+- IDEA 2026.1 has its own copy of the library (`lib/intellij.libraries.kotlinx.serialization.json.jar`).
+- The plugin ships its own: `kotlinx-serialization-core` and `-json` 1.11.0 in the plugin's `lib` directory. The standard library and coroutines are excluded from the distribution.
+- The `protocol` and `plugin` modules are built with Kotlin language and API level 2.3 — the version bundled in IDEA 2026.1.
+- A run in a real IDEA 2026.1 (`runIde`): the plugin read `core.json`, started the core and parsed the `/health` response. No class loading errors in the IDE log.
 
-## Решение
+## Decision
 
-Оставляем свою копию `kotlinx.serialization` в плагине. Корутины берём только из IDE; HTTP-клиент — `java.net.http`.
+Keep our own copy of `kotlinx.serialization` in the plugin. Coroutines come only from the IDE; the HTTP client is `java.net.http`.
 
-## Что не проверено
+## Not verified
 
-Работа в IDEA 2026.2 и 2026.3 в живом запуске (см. [0001](0001-ide-versions.md)).
+Live runs in IDEA 2026.2 and 2026.3 (see [0001](0001-ide-versions.md)).

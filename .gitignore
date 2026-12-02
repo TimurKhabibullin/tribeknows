@@ -8,5 +8,5 @@ local.properties
 .DS_Store
 .tribe/
 
-# Внешние тестовые проекты: скачиваются скриптом testdata/fetch-external.sh
+# External test projects, cloned by testdata/fetch-external.sh
 testdata/external/

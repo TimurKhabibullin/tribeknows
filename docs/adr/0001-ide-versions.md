@@ -1,30 +1,30 @@
-# 0001. Работа на IDEA 2026.1–2026.3
+# 0001. Running on IDEA 2026.1–2026.3
 
-## Вопрос
+## Question
 
-Плагин заявляет поддержку сборок 261–263.*. IDEA 2026.1 работает на Java 21 и Kotlin 2.3, версии 2026.2 и новее — на Java 25. Запускается ли плагин и ядро на краях диапазона?
+The plugin declares support for builds 261–263.*. IDEA 2026.1 runs on Java 21 and Kotlin 2.3; 2026.2 and later run on Java 25. Do the plugin and the core start at both ends of the range?
 
-## Проверка
+## Check
 
-**IDEA 2026.1 (сборка 261.22158.277) — проверена.**
+**IDEA 2026.1 (build 261.22158.277) — verified.**
 
-- Плагин собирается и проходит тесты на этой версии.
-- Живой запуск (`./gradlew :plugin:runIde`): при открытии проекта плагин запустил ядро на среде исполнения самой IDE (JBR, `java -cp <плагин>/core/lib/*`), ядро ответило на `/health`.
-- После завершения IDE ядро продолжило работать и отвечать; по запросу `/shutdown` завершилось и убрало `core.json`.
-- Сборка индекса настроек (`buildSearchableOptions`) загружает плагин в IDE без ошибок.
+- The plugin builds and passes its tests on this version.
+- Live run (`./gradlew :plugin:runIde`): when a project opened, the plugin started the core on the IDE's own runtime (JBR, `java -cp <plugin>/core/lib/*`), and the core answered `/health`.
+- After the IDE exited, the core kept running and answering; on `/shutdown` it exited and removed `core.json`.
+- Building the settings index (`buildSearchableOptions`) loads the plugin into the IDE without errors.
 
-**IDEA 2026.3 — не проверена.** Верификатор плагинов (`./gradlew :plugin:verifyPlugin`) скачал IDE, но не дошёл до результата: он пытался загрузить из Marketplace посторонние плагины для разрешения зависимостей и останавливался по таймауту (5 минут на каждый).
+**IDEA 2026.3 — not verified.** The plugin verifier (`./gradlew :plugin:verifyPlugin`) downloaded the IDE but did not reach a result: it tried to fetch unrelated plugins from the Marketplace to resolve dependencies and timed out (5 minutes each).
 
-## Найденная ошибка
+## Bug found
 
-Первый живой запуск показал то, чего не видели тесты: каталог ядра не попадал в песочницу `runIde`. У каждой задачи запуска своя песочница, а ядро копировалось только в одну. Исправлено: ядро добавляется во все задачи `PrepareSandboxTask`.
+The first live run showed something the tests had not: the core directory did not reach the `runIde` sandbox. Each run task has its own sandbox, and the core was copied into only one of them. Fixed: the core is added to every `PrepareSandboxTask`.
 
-## Решение
+## Decision
 
-- Байт-код Java 21 и уровень API Kotlin 2.3 — по нижней границе диапазона.
-- Ядро запускается на среде исполнения IDE и не требует отдельной установки Java.
+- Java 21 bytecode and Kotlin 2.3 API level — the lower bound of the range.
+- The core runs on the IDE's runtime and needs no separate Java install.
 
-## Что нужно сделать
+## To do
 
-- Повторить `verifyPlugin` для 2026.3 при устойчивом доступе к Marketplace либо запустить вручную: `./gradlew :plugin:runIde -Ptribe.ideVersion=2026.3`.
-- Глазами проверить окно чата, страницу настроек и индикатор в строке статуса: автоматически проверялся только запуск ядра, а не интерфейс.
+- Rerun `verifyPlugin` for 2026.3 with stable Marketplace access, or run it manually: `./gradlew :plugin:runIde -Ptribe.ideVersion=2026.3`.
+- Check the chat window, the settings page and the status bar indicator by eye: only the core start-up was checked automatically, not the UI.

@@ -1,18 +1,18 @@
-# Решения по техническим рискам
+# Architecture decision records
 
-Результаты задачи 0.7 плана. Каждый файл — один риск: что проверяли, что получили, что решили.
-Прототипы лежат в модуле `spikes/` и выполняются командой `./gradlew :spikes:test`.
-Замеры сделаны 2026-11-13 на MacBook (Apple Silicon, 8 ядер, Java 21).
+Each file covers one technical risk or design question: what was checked, what came out, what was decided.
+The stage 0 prototypes live in the `spikes/` module and run with `./gradlew :spikes:test`.
+Measurements were taken on a MacBook Pro (Apple Silicon, M1 Pro, 16 GB, Java 21) unless noted otherwise.
 
-| № | Риск | Итог |
+| # | Question | Outcome |
 |---|---|---|
-| [0001](0001-ide-versions.md) | Работа на IDEA 2026.1–2026.3 | 2026.1 проверена запуском; 2026.3 — см. файл |
-| [0002](0002-lucene-high-dimensions.md) | Lucene и векторы на 3072 измерения | Решено своим форматом векторов |
-| [0003](0003-local-embedding-speed.md) | Скорость локальных эмбеддингов | Приемлемо: около 28 чанков в секунду |
-| [0004](0004-tree-sitter-kotlin.md) | tree-sitter и современный Kotlin | Годится с оговорками, нужен запасной путь |
-| [0005](0005-serialization-in-plugin.md) | `kotlinx.serialization` внутри плагина | Работает со своей копией библиотеки |
-| [0006](0006-native-libraries.md) | Нативные библиотеки на трёх ОС | macOS проверена; Linux и Windows — нет |
-| [0007](0007-embedding-model-and-fusion.md) | Модель эмбеддингов, вес BM25, порог отказа | e5-small, вес 0,5 с учётом доли совпавших слов, порог 0,78 |
-| [0008](0008-code-index.md) | Индекс кода: нарезка, исключения, обновление | 14 тыс. строк за 19 с; ошибки разбора Kotlin локальны |
-| [0009](0009-service-analysis.md) | Анализ сервиса и заметки | Факты без модели, части под контекст, проверка ссылок, хеш против затирания правок |
-| [0010](0010-code-generation.md) | Генерация кода | Контекст собирает ядро; план тестов и CRUD без модели; целые файлы; две проверки и «Исправить» |
+| [0001](0001-ide-versions.md) | Running on IDEA 2026.1–2026.3 | 2026.1 verified by a live run; 2026.3 — see the file |
+| [0002](0002-lucene-high-dimensions.md) | Lucene and 3072-dimensional vectors | Solved with a custom vector format |
+| [0003](0003-local-embedding-speed.md) | Local embedding speed | Acceptable: 43 chunks per second on real code |
+| [0004](0004-tree-sitter-kotlin.md) | tree-sitter and modern Kotlin | Good enough; parse errors stay local |
+| [0005](0005-serialization-in-plugin.md) | `kotlinx.serialization` inside the plugin | Works with its own copy of the library |
+| [0006](0006-native-libraries.md) | Native libraries on three OSes | macOS verified; Linux and Windows via CI |
+| [0007](0007-embedding-model-and-fusion.md) | Embedding model, BM25 weight, refusal threshold | e5-small, weight 0.5 scaled by the share of matched words, threshold 0.78 |
+| [0008](0008-code-index.md) | Code index: chunking, exclusions, updates | 14k lines in 19 s; Kotlin parse errors stay local |
+| [0009](0009-service-analysis.md) | Service analysis and notes | Facts without a model, parts sized for the context, link checks, a hash against overwriting edits |
+| [0010](0010-code-generation.md) | Code generation | The core builds the context; test and CRUD plans without a model; whole files; checks and a "Fix" round |

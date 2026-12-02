@@ -1,45 +1,45 @@
-# 0004. tree-sitter и современный Kotlin
+# 0004. tree-sitter and modern Kotlin
 
-## Вопрос
+## Question
 
-Грамматика Kotlin для tree-sitter (`io.github.bonede:tree-sitter-kotlin` 0.3.8.1) не обновлялась с ноября 2024 года. Разбирает ли она современный код?
+The tree-sitter Kotlin grammar (`io.github.bonede:tree-sitter-kotlin` 0.3.8.1) has not been updated since November 2024. Does it parse modern code?
 
-## Проверка
+## Check
 
-`spikes/…/TreeSitterSpike.kt` на файле `samples/Modern.kt` (87 строк: контроллер Spring, сервис, value class, sealed interface, data object, enum, `suspend`, `inline reified`, расширения, аннотации, многострочные строки, а также конструкции Kotlin 2.1–2.2).
+`spikes/…/TreeSitterSpike.kt` on `samples/Modern.kt` (87 lines: a Spring controller, a service, a value class, a sealed interface, a data object, an enum, `suspend`, `inline reified`, extensions, annotations, multi-line strings, and Kotlin 2.1–2.2 constructs).
 
-**Найдено всё нужное для индекса:** 10 классов и объектов, 8 функций — включая `OrderController`, `OrderService` и все их методы.
+**Everything the index needs was found:** 10 classes and objects, 8 functions — including `OrderController`, `OrderService` and all their methods.
 
-**Ошибки разбора в трёх местах:**
+**Parse errors in three places:**
 
-| Конструкция | Версия Kotlin | Результат |
+| Construct | Kotlin version | Result |
 |---|---|---|
-| `fun interface PriceRule` | 1.4 | Ошибка, объявление интерфейса не распознано |
-| Условие в ветке `when`: `is Created if …` | 2.1 | Ошибка внутри тела функции |
-| Конец того же `when` | — | Следствие предыдущей ошибки |
+| `fun interface PriceRule` | 1.4 | Error, the interface declaration is not recognized |
+| A guard in a `when` branch: `is Created if …` | 2.1 | Error inside the function body |
+| The end of the same `when` | — | A consequence of the previous error |
 
-Параметры контекста (`context(log: Logger)`, Kotlin 2.2) ошибкой не помечены, но и как отдельная конструкция не распознаны. Ошибки локальны: объявления вокруг них найдены верно.
+Context parameters (`context(log: Logger)`, Kotlin 2.2) are not marked as an error but are not recognized as a separate construct either. The errors are local: declarations around them are found correctly.
 
-Грамматика Java (0.23.5) разобрала записи, sealed-интерфейсы, сопоставление с образцом в `switch` и текстовые блоки без единой ошибки.
+The Java grammar (0.23.5) parsed records, sealed interfaces, pattern matching in `switch` and text blocks without a single error.
 
-## Решение
+## Decision
 
-- tree-sitter остаётся основным разборщиком для Java и Kotlin.
-- Для Kotlin нужен запасной путь. Если в поддереве объявления есть узлы ошибок, чанк строится по строкам этого объявления, а не по дереву. Файл с ошибками всё равно индексируется.
-- `fun interface` обрабатываем отдельно: это частая конструкция, и терять такие объявления нельзя.
-- Доля файлов с ошибками разбора выводится в статистику индексации, чтобы видеть масштаб на реальных проектах.
-- Если на реальном коде доля окажется заметной, альтернатива — разбор Kotlin компилятором (`kotlin-compiler-embeddable`). Он точнее, но тяжёлый: десятки мегабайт и медленный старт.
+- tree-sitter stays the main parser for Java and Kotlin.
+- Kotlin needs a fallback. If a declaration's subtree has error nodes, its chunk is built from the declaration's lines rather than the tree. A file with errors is still indexed.
+- `fun interface` is handled separately: it is a common construct and such declarations must not be lost.
+- The share of files with parse errors is reported in the indexing statistics, to see the scale on real projects.
+- If the share turns out noticeable on real code, the alternative is parsing Kotlin with the compiler (`kotlin-compiler-embeddable`). It is more accurate but heavy: tens of megabytes and a slow start.
 
-## Что не проверено
+## Not verified
 
-Большие реальные проекты. Проверка — на этапе 2 на тестовом Spring-проекте.
+Large real projects. To be checked in stage 2 on a test Spring project.
 
-## Проверка на реальном коде (этап 2)
+## Check on real code (stage 2)
 
-Индекс кода прогнан на репозитории TribeKnows: 160 файлов, около 14 тыс. строк, в основном Kotlin.
+The code index was run on the TribeKnows repository: 160 files, about 14k lines, mostly Kotlin.
 
-- Ошибки разбора — в 8 файлах из 160 (5%), из них 2 — образцы `Modern.kt` с намеренно новым синтаксисом.
-- Все ошибки локальны и находятся внутри тел функций: `open` и `inline` как имена переменных, `+=` к результату вызова, присваивание свойству результата вызова (`getColumn(0).preferredWidth = …`), ветка `in … ->` в `when`. Объявления классов и функций найдены верно.
-- Нарезка не теряет строк: всё, что не покрыто объявлениями, режется по строкам (проверяется тестом `CodeChunkerTest` на `Modern.kt`).
+- Parse errors in 8 files of 160 (5%), 2 of them the `Modern.kt` samples with deliberately new syntax.
+- All errors are local and inside function bodies: `open` and `inline` as variable names, `+=` on a call result, assigning a property of a call result (`getColumn(0).preferredWidth = …`), an `in … ->` branch in `when`. Class and function declarations are found correctly.
+- Chunking loses no lines: everything not covered by declarations is split by lines (checked by `CodeChunkerTest` on `Modern.kt`).
 
-Вывод: компилятор Kotlin как разборщик не нужен. Доля файлов с ошибками выводится в состояние индекса кода сервиса.
+Conclusion: the Kotlin compiler is not needed as a parser. The share of files with errors is shown in the service's code index status.

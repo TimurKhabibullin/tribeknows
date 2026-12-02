@@ -1,24 +1,24 @@
-# 0006. Нативные библиотеки на трёх ОС
+# 0006. Native libraries on three OSes
 
-## Вопрос
+## Question
 
-Ядро использует три библиотеки с нативным кодом: ONNX Runtime (эмбеддинги), tree-sitter (разбор кода), SQLite. Загружаются ли они на macOS, Linux и Windows?
+The core uses three libraries with native code: ONNX Runtime (embeddings), tree-sitter (code parsing), SQLite. Do they load on macOS, Linux and Windows?
 
-## Проверка
+## Check
 
-Тесты модуля `spikes` обращаются ко всем трём библиотекам.
+The `spikes` module tests call all three libraries.
 
-| ОС | ONNX Runtime | tree-sitter | SQLite |
+| OS | ONNX Runtime | tree-sitter | SQLite |
 |---|---|---|---|
-| macOS, Apple Silicon | работает | работает | работает (3.54.1) |
-| Linux x64 | не проверено | не проверено | не проверено |
-| Windows x64 | не проверено | не проверено | не проверено |
+| macOS, Apple Silicon | works | works | works (3.54.1) |
+| Linux x64 | not verified | not verified | not verified |
+| Windows x64 | not verified | not verified | not verified |
 
-## Решение
+## Decision
 
-- В CI (`.github/workflows/ci.yml`) тесты ядра и прототипы запускаются на трёх ОС. Первый же запуск CI закроет две пустые строки таблицы.
-- До этого поддержка Linux и Windows считается непроверенной.
+- CI (`.github/workflows/ci.yml`) runs the core tests and the prototypes on three OSes. The first CI run will fill the two empty rows of the table.
+- Until then Linux and Windows support is considered unverified.
 
-## Что нужно сделать
+## To do
 
-Опубликовать репозиторий на GitHub и дождаться прогона CI. Отдельно на Windows проверить права на `core.json`: POSIX-права там недоступны, ядро полагается на закрытость профиля пользователя.
+Wait for a CI run on GitHub. On Windows, separately check the permissions on `core.json`: POSIX permissions are not available there, and the core relies on the user profile being private.

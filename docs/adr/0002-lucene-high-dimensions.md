@@ -1,34 +1,34 @@
-# 0002. Lucene и векторы на 3072 измерения
+# 0002. Lucene and 3072-dimensional vectors
 
-## Вопрос
+## Question
 
-Lucene по умолчанию принимает векторы не длиннее 1024 измерений. Облачные модели эмбеддингов дают 1536 и 3072. Можно ли хранить их без смены поискового движка?
+By default Lucene accepts vectors of at most 1024 dimensions. Cloud embedding models produce 1536 and 3072. Can we store them without switching search engines?
 
-## Проверка
+## Check
 
 `spikes/…/LuceneHybridSpike.kt`, Lucene 10.6.0.
 
-- Стандартный кодек отклоняет документ: `vector's dimensions must be <= [1024]; got 3072`.
-- Свой формат `TribeHnswVectorsFormat` оборачивает стандартный `Lucene99HnswVectorsFormat` и меняет только предел (4096). Он подключён через `FilterCodec` поверх `Lucene104Codec`.
-- Индекс закрыт и открыт заново с диска: кодек находится по имени.
-- Гибридный поиск: векторный запрос, BM25 с русской морфологией (`RussianAnalyzer`), объединение рангов RRF с k = 60.
+- The standard codec rejects the document: `vector's dimensions must be <= [1024]; got 3072`.
+- A custom `TribeHnswVectorsFormat` wraps the standard `Lucene99HnswVectorsFormat` and changes only the limit (4096). It is plugged in through a `FilterCodec` over `Lucene104Codec`.
+- The index was closed and reopened from disk: the codec is found by name.
+- Hybrid search: a vector query, BM25 with Russian morphology (`RussianAnalyzer`), rank fusion with RRF, k = 60.
 
-| Замер (3000 документов × 3072 измерения) | Значение |
+| Measurement (3000 documents × 3072 dimensions) | Value |
 |---|---|
-| Индексация | 3,7–4,3 с |
-| Размер индекса | 37 МБ |
-| Векторный поиск, 30 лучших | 29–50 мс |
-| BM25, 30 лучших | 21–37 мс |
+| Indexing | 3.7–4.3 s |
+| Index size | 37 MB |
+| Vector search, top 30 | 29–50 ms |
+| BM25, top 30 | 21–37 ms |
 
-Запрос «возврат платежа» нашёл документы со словами «платежей» и «возврата». После RRF первым идёт документ, найденный обоими способами; документы, найденные только по смыслу или только по словам, — следом.
+The Russian query «возврат платежа» ("payment refund") found documents containing the inflected forms «платежей» and «возврата». After RRF the document found by both methods comes first, followed by those found only by meaning or only by words.
 
-## Решение
+## Decision
 
-- Остаёмся на Lucene, пишем свой кодек, как в прототипе.
-- Кодек и формат обязательно регистрируются в `META-INF/services` (`org.apache.lucene.codecs.Codec` и `…KnnVectorsFormat`). Без этого индекс записывается, но не читается.
-- Это ещё одна причина не объединять JAR-файлы ядра в один: файлы `META-INF/services` при слиянии затираются.
-- Имя кодека записывается в сегменты индекса. Переименование кодека или обновление Lucene со сменой базового кодека требует пересборки индекса — её надо предусмотреть вместе с пересборкой при смене модели эмбеддингов (FR-4.4).
+- Stay on Lucene with a custom codec, as in the prototype.
+- The codec and format must be registered in `META-INF/services` (`org.apache.lucene.codecs.Codec` and `…KnnVectorsFormat`). Without it the index is written but cannot be read.
+- One more reason not to merge the core's JARs into one: `META-INF/services` files get overwritten when merging.
+- The codec name is written into index segments. Renaming the codec, or a Lucene upgrade that changes the base codec, requires an index rebuild — plan for it together with the rebuild on an embedding model change (FR-4.4).
 
-## Что не проверено
+## Not verified
 
-Скорость на больших объёмах (100 тысяч чанков и больше) и расход памяти при слиянии сегментов. Замер — на этапе 1, на стенде `eval`.
+Speed at large volumes (100k chunks and more) and memory use during segment merges. To be measured in stage 1 on the `eval` bench.

@@ -1,37 +1,37 @@
-# 0007. Модель эмбеддингов по умолчанию, вес BM25 и порог отказа
+# 0007. Default embedding model, BM25 weight and refusal threshold
 
-## Вопрос
+## Question
 
-Задача 1.10 плана: какую встроенную модель взять по умолчанию, как объединять векторный поиск с BM25 и при какой близости отказываться отвечать.
+Plan task 1.10: which built-in model to use by default, how to combine vector search with BM25, and at what similarity to refuse to answer.
 
-## Стенд
+## Bench
 
-`eval/` и `testdata/eval/`: 11 документов (русский и английский; Markdown, HTML, PDF, DOCX, TXT), 46 вопросов с ожидаемым файлом и ключевой фразой, 8 вопросов вне базы. Среди вопросов есть вопросы на другом языке, чем документ, и 6 вопросов по точным идентификаторам (`dlq-replay`, `X-User-Id`, `V42__add_order_comment.sql`, `maxSurge`). Ответ найден, если среди результатов есть фрагмент ожидаемого файла с ключевой фразой.
+`eval/` and `testdata/eval/`: 11 documents (Russian and English; Markdown, HTML, PDF, DOCX, TXT), 46 questions with an expected file and key phrase, 8 out-of-base questions. Some questions are in a different language from the document, and 6 ask about exact identifiers (`dlq-replay`, `X-User-Id`, `V42__add_order_comment.sql`, `maxSurge`). An answer counts as found if the results contain a fragment of the expected file with the key phrase.
 
-Запуск: `./gradlew :eval:run --args="multilingual-e5-small multilingual-e5-base"`. Полный отчёт — `eval/build/eval/report.md`.
+Run: `./gradlew :eval:run --args="multilingual-e5-small multilingual-e5-base"`. The full report is `eval/build/eval/report.md`.
 
-## Результаты (2026-11-28, MacBook Pro M1 Pro)
+## Results (2026-11-28, MacBook Pro M1 Pro)
 
-| Модель | Размер | Режим | Recall@1 | Recall@3 | Recall@10 | MRR | Запрос |
+| Model | Size | Mode | Recall@1 | Recall@3 | Recall@10 | MRR | Query |
 |---|---|---|---|---|---|---|---|
-| multilingual-e5-small, int8 | 118 МБ | гибридный | 0,80 | 0,91 | **0,98** | **0,861** | 7 мс |
-| | | только векторы | 0,76 | 0,91 | 0,98 | 0,840 | |
-| | | только BM25 | 0,70 | 0,83 | 0,85 | 0,758 | |
-| multilingual-e5-base, int8 | 279 МБ | гибридный | 0,83 | 0,87 | 0,96 | 0,865 | 8 мс |
-| | | только векторы | 0,67 | 0,87 | 0,96 | 0,783 | |
+| multilingual-e5-small, int8 | 118 MB | hybrid | 0.80 | 0.91 | **0.98** | **0.861** | 7 ms |
+| | | vectors only | 0.76 | 0.91 | 0.98 | 0.840 | |
+| | | BM25 only | 0.70 | 0.83 | 0.85 | 0.758 | |
+| multilingual-e5-base, int8 | 279 MB | hybrid | 0.83 | 0.87 | 0.96 | 0.865 | 8 ms |
+| | | vectors only | 0.67 | 0.87 | 0.96 | 0.783 | |
 
-Критерий приёмки этапа 1 — recall@10 не ниже 0,85 — выполнен с запасом.
+The stage 1 acceptance criterion — recall@10 of at least 0.85 — is met with a margin.
 
-## Что выяснилось
+## Findings
 
-1. **Модель.** e5-base не лучше e5-small на этом наборе, а весит в 2,4 раза больше и медленнее индексирует. По умолчанию — **multilingual-e5-small**; e5-base доступна в настройках.
-2. **LangChain4j и XLM-R.** `OnnxEmbeddingModel` корректно работает с токенизатором SentencePiece модели e5 (служебные токены `<s>`/`</s>`), хотя класс называется `OnnxBertBiEncoder`. Предел 510 токенов соблюдаем сами при нарезке.
-3. **Простое объединение рангов вредило.** С обычным RRF гибридный поиск был хуже чисто векторного (recall@3 0,83 против 0,90): BM25 поднимал фрагменты, где совпало одно-два общих слова вопроса, особенно когда вопрос на русском, а ответ в английском документе.
-4. **Решение:** вклад полнотекстового списка умножается на квадрат доли совпавших значимых слов запроса (после морфологии), а точный идентификатор из запроса во фрагменте считается полным совпадением. Вес BM25 относительно векторов — 0,5 (перебор 0–1 на стенде). После этого гибридный режим лучше каждого режима по отдельности, и все вопросы по идентификаторам находятся.
-5. **Порог отказа.** У e5 близость даже несвязанных текстов высокая: у вопросов вне базы до 0,82, у вопросов из базы от 0,78. Пороги выбраны так, чтобы вопросы из базы не отклонялись: **0,78** для e5-small (из 8 вопросов вне базы 4 всё же уходят к модели) и **0,77** для e5-base. Такие вопросы отсекает второй уровень — инструкция модели отвечать только по фрагментам (FR-6.2).
+1. **Model.** e5-base is no better than e5-small on this set, yet it is 2.4 times larger and indexes more slowly. The default is **multilingual-e5-small**; e5-base is available in the settings.
+2. **LangChain4j and XLM-R.** `OnnxEmbeddingModel` works correctly with the e5 SentencePiece tokenizer (special tokens `<s>`/`</s>`), even though the class is called `OnnxBertBiEncoder`. We enforce the 510-token limit ourselves when chunking.
+3. **Plain rank fusion hurt.** With plain RRF, hybrid search was worse than vectors alone (recall@3 0.83 vs 0.90): BM25 promoted fragments that matched one or two common words of the question, especially when the question was in Russian and the answer in an English document.
+4. **Decision:** the full-text list's contribution is multiplied by the square of the share of matched significant query words (after morphology), and an exact identifier from the query found in a fragment counts as a full match. The BM25 weight relative to vectors is 0.5 (a sweep from 0 to 1 on the bench). With this, the hybrid mode beats each mode alone, and every identifier question is found.
+5. **Refusal threshold.** e5 gives high similarity even for unrelated texts: up to 0.82 for out-of-base questions, from 0.78 for in-base ones. The thresholds are set so that in-base questions are not rejected: **0.78** for e5-small (4 of 8 out-of-base questions still reach the model) and **0.77** for e5-base. Those are caught by the second level — the instruction to answer only from the fragments (FR-6.2).
 
-## Ограничения
+## Limitations
 
-- Корпус маленький (37 фрагментов), поэтому recall@10 почти всегда высокий; значимы в основном recall@1/@3 и MRR. Нужен прогон на настоящей документации, когда появятся пользовательские данные.
-- Не найдены оба вопроса «на русском про английский документ» с неочевидной лексикой («Когда откатывать релиз?» → «rolls back»). Это предел маленькой многоязычной модели.
-- Качество ответа модели (а не поиска) стенд не измеряет.
+- The corpus is small (37 fragments), so recall@10 is almost always high; recall@1/@3 and MRR matter most. A run on real documentation is needed once there is user data.
+- Both "Russian question about an English document" cases with non-obvious wording were missed («Когда откатывать релиз?» — "When to roll back a release?" — against "rolls back"). This is the limit of a small multilingual model.
+- The bench does not measure the quality of the model's answer, only of the search.

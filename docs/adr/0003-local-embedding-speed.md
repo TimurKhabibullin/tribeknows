@@ -1,49 +1,51 @@
-# 0003. Скорость локальных эмбеддингов
+# 0003. Local embedding speed
 
-## Вопрос
+## Question
 
-Хватит ли скорости встроенной модели (ONNX на процессоре, без GPU), чтобы индексировать документацию и код на ноутбуке?
+Is the built-in model (ONNX on the CPU, no GPU) fast enough to index documentation and code on a laptop?
 
-## Проверка
+## Check
 
-`spikes/…/NativeAndEmbeddingSpike.kt`. Модель — квантованная `e5-small-v2` из LangChain4j 1.23.0-beta33. Многоязычная `multilingual-e5-small`, которую планируем по умолчанию, имеет ту же архитектуру (12 слоёв, 384 измерения), поэтому скорость сопоставима.
+`spikes/…/NativeAndEmbeddingSpike.kt`. The model is the quantized `e5-small-v2` from LangChain4j 1.23.0-beta33. The multilingual `multilingual-e5-small` we plan as the default has the same architecture (12 layers, 384 dimensions), so the speed is comparable.
 
-| Замер (чанк около 350 токенов) | Значение |
+| Measurement (a chunk of about 350 tokens) | Value |
 |---|---|
-| Один чанк | 53 мс |
-| Пакет из 64 чанков | 2,25 с — 28 чанков в секунду |
-| Оценка для 10 000 чанков | около 6 минут |
+| One chunk | 53 ms |
+| A batch of 64 chunks | 2.25 s — 28 chunks per second |
+| Estimate for 10,000 chunks | about 6 minutes |
 
-## Повторный замер на реальных данных (2026-11-16)
+## Re-measured on real data (2026-11-16)
 
-`spikes/…/RagOnLaptopBenchmark.kt`, запуск: `./gradlew :spikes:test --tests '*RagOnLaptopBenchmark' -Ptribe.bench=true`.
-Данные — 10 000 чанков из исходников JDK (688 файлов, 13 МБ текста, в среднем 332 токена на чанк). MacBook Pro M1 Pro, 16 ГБ, питание от сети.
+`spikes/…/RagOnLaptopBenchmark.kt`, run with `./gradlew :spikes:test --tests '*RagOnLaptopBenchmark' -Ptribe.bench=true`.
+The data is 10,000 chunks of JDK source code (688 files, 13 MB of text, 332 tokens per chunk on average). MacBook Pro M1 Pro, 16 GB, on mains power.
 
-| Модель (384 измерения) | Чанков в секунду |
+| Model (384 dimensions) | Chunks per second |
 |---|---|
-| all-MiniLM-L6-v2, квантованная | 274 |
-| e5-small-v2, квантованная | 47 |
-| bge-small-en-v1.5, квантованная | 41 |
+| all-MiniLM-L6-v2, quantized | 274 |
+| e5-small-v2, quantized | 47 |
+| bge-small-en-v1.5, quantized | 41 |
 | e5-small-v2, float32 | 24 |
 
-| Конвейер на e5-small-v2 (квантованная) | Значение |
+| Pipeline on e5-small-v2 (quantized) | Value |
 |---|---|
-| Эмбеддинги 10 000 чанков | 231 с (43 чанка в секунду) |
-| Запись в индекс Lucene | 2,5 с, 18 МБ на диске |
-| Гибридный поиск: медиана / p95 | 4,7 мс / 9,1 мс |
-| из них эмбеддинг запроса / векторный поиск / BM25 (медианы) | 3,1 / 0,5 / 0,8 мс |
-| Память процесса (RSS) | около 570 МБ |
+| Embeddings for 10,000 chunks | 231 s (43 chunks per second) |
+| Writing the Lucene index | 2.5 s, 18 MB on disk |
+| Hybrid search: median / p95 | 4.7 ms / 9.1 ms |
+| of which query embedding / vector search / BM25 (medians) | 3.1 / 0.5 / 0.8 ms |
+| Process memory (RSS) | about 570 MB |
 
-На реальном коде скорость выше, чем в первом замере на синтетическом тексте (43 против 28 чанков в секунду). Квантование ускоряет модель вдвое. Шестислойная MiniLM быстрее двенадцатислойных в шесть раз — это запасной вариант для слабых машин, если качество устроит.
+On real code the speed is higher than in the first synthetic measurement (43 vs 28 chunks per second). Quantization doubles the speed. The six-layer MiniLM is six times faster than the twelve-layer models — a fallback for weak machines if its quality is acceptable.
 
-## Решение
+![RAG on a laptop: embedding speed, indexing and search time](../images/rag-on-laptop-charts.png)
 
-- Локальные эмбеддинги остаются вариантом по умолчанию (FR-9.3).
-- Первая индексация среднего сервиса (несколько тысяч чанков) занимает минуты. Поэтому она идёт в фоне с прогрессом и возобновлением, как и заложено в плане.
-- Инкрементальное обновление после правки файла — доли секунды, незаметно.
-- Размер чанка ограничиваем сами, считая токены токенизатором той же модели: LangChain4j молча режет текст длиннее 510 токенов на части и усредняет векторы.
+## Decision
 
-## Что не проверено
+- Local embeddings stay the default (FR-9.3).
+- First indexing of an average service (several thousand chunks) takes minutes. So it runs in the background with progress and resume, as planned.
+- An incremental update after a file edit takes a fraction of a second and is unnoticeable.
+- We limit chunk size ourselves, counting tokens with the same model's tokenizer: LangChain4j silently splits text longer than 510 tokens into parts and averages the vectors.
 
-- Скорость именно многоязычной модели и её качество на русском тексте — замер на этапе 1.
-- Скорость на слабых машинах и на Windows/Linux.
+## Not verified
+
+- The speed of the multilingual model itself and its quality on Russian text — measured in stage 1.
+- Speed on weak machines and on Windows/Linux.

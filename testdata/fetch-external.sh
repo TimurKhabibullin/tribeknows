@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Внешний тестовый Spring-проект для стендов этапа 2 (индекс кода, анализ сервиса).
-# Коммит закреплён: эталонные вопросы testdata/eval/petclinic-questions.tsv написаны по нему.
+# External Spring project for the stage 2 and 3 benches (code index, service analysis, generated tests).
+# The commit is pinned: the reference questions in testdata/eval/petclinic-questions.tsv were written against it.
 set -euo pipefail
 cd "$(dirname "$0")"
 DIR=external/spring-petclinic-microservices
