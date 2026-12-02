@@ -53,13 +53,20 @@ object GenPrompts {
         append("Составь план: какие файлы создать или изменить. Ответ — только JSON-массив.")
     }
 
-    fun fix(path: String, content: String, problems: List<String>, lang: String, material: String): String = buildString {
+    fun fix(path: String, content: String, problems: List<String>, lang: String, material: String, api: String = ""): String = buildString {
         appendLine("## Задача")
         appendLine("В сгенерированном файле `$path` найдены проблемы. Исправь их, остальное не меняй.")
         appendLine()
         appendLine("## Проблемы")
         problems.forEach { appendLine("- $it") }
         appendLine()
+        if (api.isNotBlank()) {
+            appendLine("## Настоящий API классов из проблем")
+            appendLine("Других конструкторов и методов у этих классов нет. Используй только перечисленные; если нужного нет — " +
+                "создай объект доступным конструктором и заполни сеттерами, а проверку того, чего класс не умеет, убери.")
+            appendLine(api.trimEnd())
+            appendLine()
+        }
         append(material)
         appendLine("## Файл `$path`")
         appendLine("```$lang")

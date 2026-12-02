@@ -64,7 +64,7 @@ class CodeGenService(
     private val localOnly: (projectId: String?, serviceId: String?) -> Boolean,
 ) {
     /** Один файл плана и материалы именно для него (например, образец того же слоя у соседней сущности). */
-    private class Step(val file: PlannedFile, val samples: List<ScannedFile> = emptyList(), val current: String? = null, val problems: List<String> = emptyList())
+    private class Step(val file: PlannedFile, val samples: List<ScannedFile> = emptyList(), val current: String? = null, val problems: List<String> = emptyList(), val api: String = "")
 
     private class Prepared(val title: String, val task: String, val steps: List<Step>, val shared: String, val used: List<UsedSource>)
 
@@ -105,10 +105,20 @@ class CodeGenService(
                     // Уже написанные файлы набора: следующий файл должен с ними сходиться (сервис вызывает репозиторий и т. п.)
                     generated(done)
                 }.toString()
-                val prompt = if (request.kind == GenerationKind.FIX) GenPrompts.fix(f.path, step.current.orEmpty(), step.problems, lang, material)
+                val prompt = if (request.kind == GenerationKind.FIX) GenPrompts.fix(f.path, step.current.orEmpty(), step.problems, lang, material, step.api)
                 else GenPrompts.file(prepared.task, prepared.steps.map { it.file }, f, step.current, material, lang)
                 // Забытые импорты дописываются без модели — по тому, как их импортирует сам сервис
-                val code = imports.fix(f.path, GenPrompts.extractCode(ask(model, service, prompt, GenPrompts.SYSTEM, usage)))
+                var code = imports.fix(f.path, GenPrompts.extractCode(ask(model, service, prompt, GenPrompts.SYSTEM, usage)))
+                // Самопроверка: вызовы несуществующих конструкторов и методов классов сервиса — один круг исправления
+                // с настоящим API этих классов; остаётся вариант, где таких вызовов меньше
+                val wrong = checker.api.check(f.path, code)
+                if (wrong.isNotEmpty() && request.kind != GenerationKind.FIX) {
+                    emit(GenerateEvent.Progress("Исправляю вызовы несуществующих методов в ${f.path.substringAfterLast('/')}: ${wrong.size}"))
+                    // Короткий запрос: файл, проблемы и настоящий API. В полном контексте с образцами слабая модель его не замечает
+                    val api = checker.api.describeMentioned(wrong, code)
+                    val again = imports.fix(f.path, GenPrompts.extractCode(ask(model, service, GenPrompts.fix(f.path, code, wrong, lang, "", api), GenPrompts.SYSTEM, usage)))
+                    if (again.isNotBlank() && checker.api.check(f.path, again).size < wrong.size) code = again
+                }
                 checker.addGenerated(f.path, code)
                 val change = FileChange(f.path, scan.root.resolve(f.path).toString(), f.action, f.purpose, code)
                 done += change
@@ -225,11 +235,15 @@ class CodeGenService(
         val files = previous.files.filter { f -> byPath.containsKey(f.path) || f.problems.isNotEmpty() }
         if (files.isEmpty()) throw IllegalArgumentException("Нет проблем для исправления")
         val notes = ctx.notes(listOf(ServiceNotes.GUIDELINES, ServiceNotes.CODE_STYLE))
+        val api = ProjectApi.of(scan)
+        previous.files.forEach { api.addGenerated(it.path, it.content) }
         val steps = files.map { f ->
             val onDisk = scan.root.resolve(f.path).takeIf { Files.isRegularFile(it) }?.let { Files.readString(it) }
-            val problems = (byPath[f.path].orEmpty().map { p -> (p.line?.let { "строка $it: " } ?: "") + p.message } + f.problems).distinct()
-            val deps = ctx.dependencies(onDisk ?: f.content, setOf(f.path))
-            Step(PlannedFile(f.path, f.action, "исправить проблемы"), samples = deps, current = onDisk ?: f.content, problems = problems)
+            val current = onDisk ?: f.content
+            // Ошибки IDE и компилятора дополняются своей проверкой: она говорит не только «нет такого метода», но и что есть
+            val problems = (byPath[f.path].orEmpty().map { p -> (p.line?.let { "строка $it: " } ?: "") + p.message } + f.problems + api.check(f.path, current)).distinct()
+            val deps = ctx.dependencies(current, setOf(f.path))
+            Step(PlannedFile(f.path, f.action, "исправить проблемы"), samples = deps, current = current, problems = problems, api = api.describeMentioned(problems, current))
         }
         val shared = Material(budget).apply { notes.forEach { (p, body) -> note(p, body) } }.toString()
         return Prepared("Исправление: ${previous.title}", "Исправь проблемы", steps, shared, notesUsed(notes))
@@ -368,6 +382,8 @@ internal class Material(private val budget: Int) {
  * на существующие классы — свои или созданные этим же набором. Остальное проверит IDE после применения.
  */
 internal class ReferenceCheck(scan: ServiceScan) {
+    /** Конструкторы и методы классов сервиса — для проверки вызовов. */
+    val api = ProjectApi.of(scan)
     private val chunker = CodeChunker({ it.length / 3 + 1 }, maxTokens = 512)
     private val known = HashSet<String>()
     private val packages = HashSet<String>()
@@ -383,6 +399,7 @@ internal class ReferenceCheck(scan: ServiceScan) {
         val lang = CodeFiles.langOf(path.substringAfterLast('/')) ?: return
         if (lang != CodeLang.JAVA && lang != CodeLang.KOTLIN) return
         val parsed = runCatching { chunker.chunk(path, lang, code) }.getOrNull() ?: return
+        api.add(parsed, lang)
         parsed.types.forEach { known += it.qualifiedName }
         parsed.packageName?.let { packages += it }
     }
@@ -403,7 +420,7 @@ internal class ReferenceCheck(scan: ServiceScan) {
                 (parts.size downTo 2).any { n -> parts.take(n).joinToString(".") in known }
             }
             if (ok) null else "Импорт `$name`: такого класса в сервисе нет"
-        }.distinct().toList()
+        }.distinct().toList() + api.check(path, code)
     }
 
     companion object {
