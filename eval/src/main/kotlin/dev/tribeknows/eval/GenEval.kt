@@ -30,7 +30,7 @@ import kotlin.io.path.deleteRecursively
 import kotlin.io.path.readLines
 
 /** Результат сборки и запуска одного теста. */
-data class Run(val compiled: Boolean, val tests: Int, val failed: Int, val errors: List<FileProblem>) {
+data class Run(val compiled: Boolean, val tests: Int, val failed: Int, val errors: List<FileProblem>, val failures: List<FileProblem> = emptyList()) {
     val passed get() = compiled && tests > 0 && failed == 0
 }
 
@@ -56,6 +56,8 @@ fun main(args: Array<String>) {
         Embeddings.create(s, key, ModelDownloader(Path.of(System.getProperty("user.home"), ".tribe", "models")) { _, _, _, _ -> })
     })
     val results = ArrayList<ClassResult>()
+    val artifacts = Path.of("eval/build/gen-eval", modelArg.replace(':', '_').replace('/', '_')).toAbsolutePath()
+    artifacts.deleteRecursively()
     try {
         engine.settings.put(Settings(codegen = ModelSettings(ProviderKind.valueOf(provider.uppercase()), model)))
         val p = engine.registry.createProject("Eval")
@@ -74,14 +76,16 @@ fun main(args: Array<String>) {
                 Files.createDirectories(written.parent)
                 Files.writeString(written, file.content)
                 val first = maven(root, file.path, javaHome)
+                save(artifacts, results.size, file.path, "first", file.content, first)
                 println("   сгенерирован: компиляция ${ok(first.compiled)}, тестов ${first.tests}, упало ${first.failed}")
                 var fixed: Run? = null
                 if (!first.passed) {
                     // Как кнопка «Исправить»: модель получает файл и ошибки компилятора или упавшие тесты
-                    val problems = first.errors.ifEmpty { listOf(FileProblem(file.path, null, "тесты падают: ${first.failed} из ${first.tests}")) }
+                    val problems = first.errors.ifEmpty { first.failures }.ifEmpty { listOf(FileProblem(file.path, null, "тесты падают: ${first.failed} из ${first.tests}")) }
                     val again = generate(engine, GenerateRequest(GenerationKind.FIX, serviceId = service.id, previous = set.copy(files = listOf(file.copy(content = Files.readString(written)))), problems = problems))
                     Files.writeString(written, again.files.single().content)
                     fixed = maven(root, file.path, javaHome)
+                    save(artifacts, results.size, file.path, "fixed", again.files.single().content, fixed)
                     println("   после исправления: компиляция ${ok(fixed.compiled)}, тестов ${fixed.tests}, упало ${fixed.failed}")
                 }
                 results += ClassResult(target, file.path, first, fixed, (System.nanoTime() - started) / 1e9, null)
@@ -102,6 +106,15 @@ fun main(args: Array<String>) {
 
 private fun ok(b: Boolean) = if (b) "да" else "нет"
 
+/** Сгенерированный тест и что о нём сказали компилятор и JUnit — чтобы разбирать причины, а не только считать. */
+private fun save(dir: Path, index: Int, testPath: String, stage: String, code: String, run: Run) {
+    Files.createDirectories(dir)
+    val name = "%02d-%s-%s".format(index + 1, testPath.substringAfterLast('/').substringBefore('.'), stage)
+    Files.writeString(dir.resolve("$name.java"), code)
+    val problems = (run.errors + run.failures).joinToString("\n") { "${it.line ?: "-"}: ${it.message}" }
+    Files.writeString(dir.resolve("$name.txt"), "компиляция ${ok(run.compiled)}, тестов ${run.tests}, упало ${run.failed}\n$problems\n")
+}
+
 private fun generate(engine: Engine, request: GenerateRequest): ChangeSet {
     val events = runBlocking { engine.codegen.generate(request).toList() }
     events.filterIsInstance<GenerateEvent.Error>().firstOrNull()?.let { throw IllegalStateException(it.message) }
@@ -110,6 +123,8 @@ private fun generate(engine: Engine, request: GenerateRequest): ChangeSet {
 
 /** Ошибка компилятора вместе со строками `symbol:` и `location:` под ней — без них «cannot find symbol» бесполезен. */
 private val COMPILE_ERROR = Regex("""\[ERROR] (/[^:\[]+\.java):\[(\d+),\d+] (.+)((?:\n\s+(?:symbol|location|required|found|reason):.+)*)""")
+/** Упавший тест из сводки Surefire: `[ERROR]   OwnerTest.addsPet:42 expected: <1> but was: <2>`. */
+private val TEST_FAILURE = Regex("""(?m)^\[ERROR]\s{2,}(\w+)\.(\w+):(\d+)\s+(.+)$""")
 private val TESTS_RUN = Regex("""Tests run: (\d+), Failures: (\d+), Errors: (\d+)""")
 
 /** Сборка модуля и запуск только сгенерированного теста; без сети (`-o`). */
@@ -131,7 +146,10 @@ private fun maven(root: Path, testPath: String, javaHome: String): Run {
     val totals = TESTS_RUN.findAll(output).lastOrNull()
     val tests = totals?.groupValues?.get(1)?.toInt() ?: 0
     val failed = (totals?.groupValues?.get(2)?.toInt() ?: 0) + (totals?.groupValues?.get(3)?.toInt() ?: 0)
-    return Run(compiled, tests, failed, errors)
+    val failures = TEST_FAILURE.findAll(output).filter { it.groupValues[1] == testClass }.map { m ->
+        FileProblem(testPath, m.groupValues[3].toInt(), "тест ${m.groupValues[2]} падает: ${m.groupValues[4].trim()}")
+    }.distinct().take(30).toList()
+    return Run(compiled, tests, failed, errors, failures)
 }
 
 private fun report(results: List<ClassResult>, model: String) {
@@ -155,6 +173,7 @@ private fun report(results: List<ClassResult>, model: String) {
     println(text)
     val out = Path.of("eval/build/gen-eval").toAbsolutePath()
     Files.createDirectories(out)
+    println("Сгенерированные тесты и ошибки: ${out.resolve(model.replace(':', '_').replace('/', '_'))}")
     Files.writeString(out.resolve("report-${model.replace(':', '_').replace('/', '_')}.md"), text)
     println("Отчёт: $out")
 }

@@ -8,23 +8,34 @@ import dev.tribeknows.engine.code.CodeLang
  * Дополнение забытых импортов в сгенерированном файле — без модели.
  * Слабые модели чаще всего ошибаются именно так: `assertThat(...)` или `Assertions.` без импорта.
  * Источник истины — импорты самого сервиса: если имя всегда импортируется из одного места, импорт добавляется.
+ *
+ * Вторая частая ошибка — импорт по памяти из другой версии библиотеки: `org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest`
+ * вместо пакета Spring Boot 4, `javax.validation` вместо `jakarta.validation`, `org.junit.Test` вместо JUnit 5.
+ * Такой импорт заменяется на тот, что в сервисе, но только если пакета из импорта в сервисе нет совсем:
+ * знакомый пакет означает, что модель могла выбрать другой класс с тем же именем намеренно.
  */
 internal class ImportFixer(scan: ServiceScan) {
     /** Простое имя класса → полное имя, если в сервисе оно однозначно. */
     private val types = HashMap<String, String>()
     /** Имя статического метода (Java) → `Класс.метод`. */
     private val statics = HashMap<String, String>()
+    /** Пакеты, которые сервис импортирует или объявляет сам. */
+    private val packages = HashSet<String>()
 
     init {
         val typeVotes = HashMap<String, MutableMap<String, Int>>()
         val staticVotes = HashMap<String, MutableMap<String, Int>>()
         for (f in scan.code) {
+            PACKAGE.find(f.text)?.let { packages += it.groupValues[1] }
             f.parsed.types.forEach { t -> typeVotes.getOrPut(t.name) { HashMap() }.merge(t.qualifiedName, 100, Int::plus) }
             for (m in IMPORT.findAll(f.text)) {
                 val name = m.groupValues[2]
+                val static = m.groupValues[1].isNotBlank()
+                val owner = name.substringBeforeLast('.')
+                packages += if (static) owner.substringBeforeLast('.') else owner
                 if (name.endsWith(".*")) continue
                 val simple = name.substringAfterLast('.')
-                if (m.groupValues[1].isNotBlank()) staticVotes.getOrPut(simple) { HashMap() }.merge(name, 1, Int::plus)
+                if (static) staticVotes.getOrPut(simple) { HashMap() }.merge(name, 1, Int::plus)
                 else typeVotes.getOrPut(simple) { HashMap() }.merge(name, 1, Int::plus)
             }
         }
@@ -37,12 +48,18 @@ internal class ImportFixer(scan: ServiceScan) {
         }
         pick(typeVotes, types)
         pick(staticVotes, statics)
+        // Статические методы популярных библиотек, которые сервис уже подключил, но этими методами ещё не пользовался
+        for ((owner, names) in LIBRARY_STATICS) {
+            if (owner.substringBeforeLast('.') !in packages) continue
+            names.forEach { statics.putIfAbsent(it, "$owner.$it") }
+        }
     }
 
     fun fix(path: String, code: String): String {
         val lang = CodeFiles.langOf(path.substringAfterLast('/'))
         if (lang != CodeLang.JAVA && lang != CodeLang.KOTLIN) return code
         val java = lang == CodeLang.JAVA
+        @Suppress("NAME_SHADOWING") val code = replaceForeignImports(code)
         val body = stripLiteralsAndComments(code)
         val pkg = PACKAGE.find(code)?.groupValues?.get(1)
         val imported = IMPORT.findAll(code).map { it.groupValues[2] }.toSet()
@@ -74,6 +91,17 @@ internal class ImportFixer(scan: ServiceScan) {
         return lines.joinToString("\n")
     }
 
+    /** Импорт из пакета, которого в сервисе нет, при известном сервису однозначном месте того же имени. */
+    private fun replaceForeignImports(code: String): String = IMPORT.replace(code) { m ->
+        val name = m.groupValues[2]
+        if (name.endsWith(".*")) return@replace m.value
+        val static = m.groupValues[1].isNotBlank()
+        val owner = name.substringBeforeLast('.')
+        val pkg = if (static) owner.substringBeforeLast('.') else owner
+        val known = (if (static) statics else types)[name.substringAfterLast('.')]
+        if (known == null || known == name || pkg in packages) m.value else m.value.replace(name, known)
+    }
+
     /** Строки и комментарии не должны давать ложных «использований». */
     private fun stripLiteralsAndComments(code: String): String = code
         .replace(Regex("/\\*[\\s\\S]*?\\*/"), " ")
@@ -93,6 +121,16 @@ internal class ImportFixer(scan: ServiceScan) {
             "Math", "System", "Thread", "Exception", "RuntimeException", "IllegalArgumentException", "IllegalStateException",
             "NullPointerException", "Override", "Deprecated", "SuppressWarnings", "Iterable", "Comparable", "Runnable", "Number",
             "StringBuilder", "Error", "Throwable", "Record", "Enum", "FunctionalInterface", "SafeVarargs",
+        )
+        private val LIBRARY_STATICS = mapOf(
+            "org.assertj.core.api.Assertions" to listOf(
+                "assertThat", "assertThatThrownBy", "assertThatCode", "assertThatExceptionOfType", "assertThatNoException",
+                "assertThatIllegalArgumentException", "assertThatIllegalStateException", "catchThrowable", "tuple", "entry",
+            ),
+            "org.mockito.Mockito" to listOf("when", "verify", "mock", "spy", "times", "never", "doReturn", "doThrow", "doNothing", "verifyNoInteractions", "verifyNoMoreInteractions", "reset"),
+            "org.mockito.ArgumentMatchers" to listOf("any", "anyInt", "anyLong", "anyString", "anyList", "eq", "argThat", "isNull", "notNull"),
+            "org.mockito.BDDMockito" to listOf("given", "willReturn", "willThrow", "then"),
+            "org.junit.jupiter.api.Assertions" to listOf("assertEquals", "assertNotEquals", "assertTrue", "assertFalse", "assertNull", "assertNotNull", "assertThrows", "assertSame", "assertAll", "assertDoesNotThrow", "fail"),
         )
         private val KOTLIN_BUILTINS = setOf(
             "Any", "Unit", "Int", "List", "Map", "Set", "MutableList", "MutableMap", "MutableSet", "Array", "Pair", "Triple", "Nothing",

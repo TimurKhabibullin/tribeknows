@@ -55,6 +55,51 @@ class ImportFixerTest {
     }
 
     @Test
+    fun `imports from another library version are replaced with the service's own`() {
+        val code = """
+            package com.example.orders.api;
+
+            import javax.validation.Valid;
+            import org.junit.Test;
+            import org.mockito.BDDMockito;
+            import java.util.ArrayList;
+            import static org.mockito.BDDMockito.when;
+
+            class OrderControllerTest {
+                @Test
+                void creates(@Valid Object body) {
+                    new ArrayList<String>();
+                }
+            }
+        """.trimIndent()
+        val fixed = fixer.fix("src/test/java/com/example/orders/api/OrderControllerTest.java", code)
+        assertTrue(fixed.contains("import jakarta.validation.Valid;"), fixed)
+        assertTrue(fixed.contains("import org.junit.jupiter.api.Test;"), fixed)
+        assertFalse(fixed.contains("javax.validation") || fixed.contains("import org.junit.Test;"), fixed)
+        // Знакомый сервису пакет и неизвестные сервису имена не трогаем
+        assertTrue(fixed.contains("import static org.mockito.BDDMockito.when;"), fixed)
+        assertTrue(fixed.contains("import java.util.ArrayList;"), fixed)
+    }
+
+    @Test
+    fun `statics of a library the service already uses are known even if the service never called them`() {
+        val code = """
+            package com.example.orders.service;
+
+            class OrderServiceExtraTest {
+                void rejects() {
+                    assertThatCode(() -> {}).doesNotThrowAnyException();
+                    assertEquals(1, 1);
+                }
+            }
+        """.trimIndent()
+        val fixed = fixer.fix("src/test/java/com/example/orders/service/OrderServiceExtraTest.java", code)
+        assertTrue(fixed.contains("import static org.assertj.core.api.Assertions.assertThatCode;"), fixed)
+        // JUnit 5 в сервисе есть (`org.junit.jupiter.api.Test`) — значит, и его Assertions
+        assertTrue(fixed.contains("import static org.junit.jupiter.api.Assertions.assertEquals;"), fixed)
+    }
+
+    @Test
     fun `complete file stays unchanged`() {
         val code = scan.file("src/test/java/com/example/orders/service/OrderServiceTest.java")!!.text
         assertEquals(code, fixer.fix("src/test/java/com/example/orders/service/OrderServiceTest.java", code))
