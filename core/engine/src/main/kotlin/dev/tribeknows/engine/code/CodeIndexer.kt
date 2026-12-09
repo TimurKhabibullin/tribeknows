@@ -221,7 +221,7 @@ class CodeIndexer(
         val candidates: List<CodeFile>
         val removed = ArrayList<Pair<String, Boolean>>()
         if (paths == null) {
-            candidates = CodeFiles.list(root)
+            candidates = CodeFiles.list(root, registry.nestedRoots(service))
             val present = candidates.mapTo(HashSet()) { it.relative }
             known.values.filter { it.path !in present }.forEach { removed += it.path to it.isNote }
         } else {
@@ -229,7 +229,7 @@ class CodeIndexer(
             for (raw in paths) {
                 val p = Path.of(raw)
                 val relative = runCatching { root.relativize(p).toString().replace('\\', '/') }.getOrNull() ?: continue
-                val file = CodeFiles.check(root, p)
+                val file = CodeFiles.check(root, p, registry.nestedRoots(service))
                 if (file != null) list += file
                 else known[relative]?.let { removed += it.path to it.isNote }
                 // Удалённая папка: все файлы внутри неё

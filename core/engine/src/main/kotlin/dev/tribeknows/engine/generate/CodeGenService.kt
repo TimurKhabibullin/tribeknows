@@ -79,7 +79,7 @@ class CodeGenService(
             }
             val model = withDefaults(configured)
             val budget = budgetChars(model)
-            val scan = FactsCollector.scan(service)
+            val scan = FactsCollector.scan(service, registry.nestedRoots(service))
             val ctx = GenContextBuilder(scan)
             val prepared = when (request.kind) {
                 GenerationKind.TESTS -> tests(request, scan, ctx, budget)

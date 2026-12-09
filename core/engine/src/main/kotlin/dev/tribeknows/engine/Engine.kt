@@ -56,6 +56,8 @@ class Engine(
             // Новый сервис: индекс кода и поиск связей с остальными сервисами проекта (FR-5.1)
             registry.onServiceCreated = {
                 code.sync(it.id)
+                // Модуль внутри уже зарегистрированного сервиса: тот убирает его файлы из своего индекса
+                registry.enclosing(it).forEach { outer -> code.sync(outer.id) }
                 links.discoverLater(it.projectId)
             }
             // Сверка с диском: правки, сделанные пока ядро не работало, доиндексируются
@@ -94,8 +96,12 @@ class Engine(
     }
 
     fun deleteService(id: String): Service? {
+        val outer = registry.service(id)?.let { registry.enclosing(it) }.orEmpty()
         val service = registry.deleteService(id) ?: return null
         ingestion.dropScope(Scope.service(id))
+        // Файлы удалённого модуля снова принадлежат сервису, в папке которого он лежит
+        if (autoIndexCode) outer.forEach { code.sync(it.id) }
+        links.discoverLater(service.projectId)
         return service
     }
 

@@ -52,9 +52,9 @@ class ServiceScan(
 object FactsCollector {
     private val cheap = CodeChunker({ it.length / 3 + 1 }, maxTokens = 512)
 
-    fun scan(service: Service): ServiceScan {
+    fun scan(service: Service, exclude: Set<Path> = emptySet()): ServiceScan {
         val root = Path.of(service.rootPath)
-        val files = CodeFiles.list(root).mapNotNull { f ->
+        val files = CodeFiles.list(root, exclude).mapNotNull { f ->
             val bytes = runCatching { Files.readAllBytes(f.path) }.getOrNull() ?: return@mapNotNull null
             if (CodeFiles.looksBinary(bytes)) return@mapNotNull null
             val text = String(bytes, Charsets.UTF_8)

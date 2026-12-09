@@ -48,9 +48,9 @@ internal object LinkExtractor {
 
     // ---------- Профиль сервиса ----------
 
-    fun profile(service: Service): ServiceProfile {
+    fun profile(service: Service, exclude: Set<Path> = emptySet()): ServiceProfile {
         val root = Path.of(service.rootPath)
-        val files = CodeFiles.list(root).filter { !it.isNote && !isTest(it.relative) }
+        val files = CodeFiles.list(root, exclude).filter { !it.isNote && !isTest(it.relative) }
         val texts = files.mapNotNull { f -> runCatching { Files.readString(f.path) }.getOrNull()?.let { f to it } }
         val config = HashMap<String, String>()
         texts.filter { (f, _) -> isSpringConfig(f.relative) }.sortedBy { (f, _) -> f.relative.count { it == '/' } }.forEach { (f, text) ->

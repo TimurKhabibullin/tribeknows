@@ -230,8 +230,13 @@ class LinkServiceTest {
         Files.list(root).use { dirs -> dirs.filter { it.fileName.toString().startsWith("spring-petclinic-") && Files.isDirectory(it) }.toList() }.forEach { it: Path ->
             e.registry.createService(project.id, it.fileName.toString().removePrefix("spring-petclinic-"), it.toString(), ServiceKind.MODULE, writeServiceYaml = false)
         }
+        // Весь репозиторий тоже зарегистрирован (как бывает после «Инициализировать» на корне): модули из него исключаются
+        val whole = e.registry.createService(project.id, "petclinic", root.toString(), ServiceKind.REPOSITORY, writeServiceYaml = false)
+        assertEquals(8, e.registry.nestedRoots(whole).size)
+        assertTrue(dev.tribeknows.engine.code.CodeFiles.list(root, e.registry.nestedRoots(whole)).none { it.relative.startsWith("spring-petclinic-") })
         val links = e.links.discover(project.id).describe()
-        println(links.joinToString("\n"))
+        assertTrue(links.none { "petclinic->" in it || "->petclinic " in it }, links.toString())
+        assertEquals(13, links.size, links.toString())
         for (target in listOf("customers-service", "visits-service", "vets-service")) {
             assertTrue("api-gateway->$target HTTP $target" in links, links.toString())
         }

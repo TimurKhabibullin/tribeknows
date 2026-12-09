@@ -119,6 +119,18 @@ class Registry(private val db: Db, private val events: EventBus) {
         return s
     }
 
+    /** Корни других сервисов внутри папки сервиса: модули, зарегистрированные отдельно, со своим индексом. */
+    fun nestedRoots(service: Service): Set<Path> {
+        val root = Path.of(service.rootPath)
+        return services().filter { it.id != service.id }.map { Path.of(it.rootPath) }.filter { it != root && it.startsWith(root) }.toSet()
+    }
+
+    /** Сервисы, в папке которых лежит [service]: им нужно убрать или вернуть его файлы. */
+    fun enclosing(service: Service): List<Service> {
+        val root = Path.of(service.rootPath)
+        return services().filter { it.id != service.id && root != Path.of(it.rootPath) && root.startsWith(Path.of(it.rootPath)) }
+    }
+
     /** Сервис, которому принадлежит путь: самый глубокий корень, содержащий его (FR-8.2). */
     fun resolveService(path: Path): Service? {
         val target = normalize(path)

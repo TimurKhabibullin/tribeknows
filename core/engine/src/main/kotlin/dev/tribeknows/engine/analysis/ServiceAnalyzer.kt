@@ -60,7 +60,7 @@ class ServiceAnalyzer(
         queue.registerHandler(JobType.ANALYZE, ::process)
     }
 
-    fun facts(serviceId: String): ServiceFacts = FactsCollector.scan(service(serviceId)).facts
+    fun facts(serviceId: String): ServiceFacts = service(serviceId).let { FactsCollector.scan(it, registry.nestedRoots(it)) }.facts
 
     fun notes(serviceId: String): List<NoteInfo> {
         val root = Path.of(service(serviceId).rootPath)
@@ -92,7 +92,7 @@ class ServiceAnalyzer(
     fun estimate(serviceId: String, notes: List<String> = ServiceNotes.ALL): AnalysisEstimate {
         val service = service(serviceId)
         val model = settings.get().forRole(ModelRole.ANALYSIS)
-        val scan = FactsCollector.scan(service)
+        val scan = FactsCollector.scan(service, registry.nestedRoots(service))
         val budget = budgetChars(model)
         val parts = parts(scan, budget)
         val noteInputs = notes.sumOf { material(it, scan, emptyList(), budget).length + 1500 }
@@ -144,7 +144,7 @@ class ServiceAnalyzer(
             val configured = settings.get().forRole(ModelRole.ANALYSIS)
             blockedReason(service, configured)?.let { throw IllegalStateException(it) }
             val model = withContext(configured!!)
-            val scan = FactsCollector.scan(service)
+            val scan = FactsCollector.scan(service, registry.nestedRoots(service))
             val budget = budgetChars(model)
             val parts = parts(scan, budget)
             job = queue.emit(jobs.saveJob(job.copy(total = parts.size + notes.size)))

@@ -68,7 +68,7 @@ class LinkService(
         registry.project(projectId) ?: throw RegistryException("Проект не найден")
         val services = registry.services(projectId)
         importYaml(projectId)
-        val profiles = services.mapNotNull { s -> runCatching { LinkExtractor.profile(s) }.onFailure { log.warn("Связи сервиса {}: {}", s.name, it.message) }.getOrNull() }
+        val profiles = services.mapNotNull { s -> runCatching { LinkExtractor.profile(s, registry.nestedRoots(s)) }.onFailure { log.warn("Связи сервиса {}: {}", s.name, it.message) }.getOrNull() }
         val found = LinkExtractor.match(profiles)
         val now = System.currentTimeMillis()
         db.tx {

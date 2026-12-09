@@ -82,10 +82,13 @@ object CodeFiles {
         return (lang == null || lang in DATA_LANGS) && SECRET_DATA_RULES.isIgnored(relative, isDirectory = false)
     }
 
-    /** Все файлы сервиса для индекса. */
-    fun list(root: Path): List<CodeFile> {
+    /**
+     * Все файлы сервиса для индекса. [exclude] — корни других сервисов внутри этого
+     * (модули, зарегистрированные отдельно): их файлы принадлежат им.
+     */
+    fun list(root: Path, exclude: Set<Path> = emptySet()): List<CodeFile> {
         val out = ArrayList<CodeFile>()
-        walk(root, root, initialRules(root), out)
+        walk(root, root, initialRules(root), out, exclude)
         listNotes(root, out)
         return out.sortedBy { it.relative }
     }
@@ -94,7 +97,8 @@ object CodeFiles {
      * Проверка отдельного файла по тем же правилам — для пакета изменений от плагина.
      * Возвращает `null`, если файл не должен быть в индексе (или удалён).
      */
-    fun check(root: Path, file: Path): CodeFile? {
+    fun check(root: Path, file: Path, exclude: Set<Path> = emptySet()): CodeFile? {
+        if (exclude.any { file.startsWith(it) }) return null
         val relPath = runCatching { root.relativize(file) }.getOrNull() ?: return null
         val relative = relPath.toString().replace('\\', '/')
         if (relative.isEmpty() || relative.startsWith("..")) return null
@@ -154,7 +158,7 @@ object CodeFiles {
         }
     }
 
-    private fun walk(root: Path, dir: Path, inherited: IgnoreRules, out: MutableList<CodeFile>) {
+    private fun walk(root: Path, dir: Path, inherited: IgnoreRules, out: MutableList<CodeFile>, exclude: Set<Path>) {
         val relDir = root.relativize(dir).toString().replace('\\', '/')
         val rules = if (dir == root) inherited
         else inherited.withFile(relDir, dir.resolve(".gitignore")).withFile(relDir, dir.resolve(".tribeignore"))
@@ -169,7 +173,8 @@ object CodeFiles {
                 if (rules.isIgnored(relative, isDirectory = true)) continue
                 // Вложенный модуль со своим `.tribe/service.yaml` — отдельный сервис со своим индексом
                 if (Files.isRegularFile(child.resolve(NOTES_DIR).resolve("service.yaml"))) continue
-                walk(root, child, rules, out)
+                if (child in exclude) continue
+                walk(root, child, rules, out, exclude)
             } else if (attrs.isRegularFile) {
                 if (rules.isIgnored(relative, isDirectory = false)) continue
                 toCodeFile(child, relative, attrs)?.let { out += it }
