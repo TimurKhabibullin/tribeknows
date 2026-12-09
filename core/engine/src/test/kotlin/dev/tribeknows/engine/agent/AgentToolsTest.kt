@@ -97,7 +97,7 @@ class AgentToolsTest {
     }
 
     @Test
-    fun `change set has create, modify and delete, and an undone edit disappears`() {
+    fun `change set has create and delete, and an edit undone by the agent disappears`() {
         run("write_file", """{"path":"src/main/java/a/Pet.java","content":"package a;\npublic class Pet { }\n"}""")
         run("delete_file", """{"path":"README.md"}""")
         val original = Files.readString(root.resolve("src/main/resources/application.yml"))
@@ -111,6 +111,47 @@ class AgentToolsTest {
         val set = ws.changes("id", "t", null, tools::problems)
         assertEquals(mapOf("src/main/java/a/Pet.java" to FileAction.CREATE, "README.md" to FileAction.DELETE), set.files.associate { it.path to it.action })
         assertFalse(run("delete_file", """{"path":"README.md"}""").ok, "удалять уже нечего")
+    }
+
+    @Test
+    fun `case, dangling links, encodings and slow patterns do not get past the sandbox`() {
+        write(".env", "PASSWORD=secret")
+        write(".git/config", "[core]\n")
+        // Имена с другим регистром на нечувствительной к нему ФС — те же файлы
+        if (Files.exists(root.resolve(".ENV"))) {
+            assertFalse(run("read_file", """{"path":".ENV"}""").ok, ".ENV — это .env")
+            assertFalse(run("read_file", """{"path":".GIT/config"}""").ok, ".GIT — это .git")
+            assertFalse(run("write_file", """{"path":".GIT/config","content":"x"}""").ok)
+        }
+        assertFalse(run("read_file", """{"path":".git/config"}""").ok)
+
+        // Висячая ссылка наружу: запись по ней ушла бы за корень
+        Files.createSymbolicLink(root.resolve("src/main/java/a/Link.java"), Path.of("/tmp/tribe-nonexistent-target-${System.nanoTime()}.java"))
+        assertFalse(run("write_file", """{"path":"src/main/java/a/Link.java","content":"x"}""").ok)
+
+        Files.write(root.resolve("src/main/java/a/Cp1251.java"), "// Привет\nclass Cp1251 {}\n".toByteArray(charset("windows-1251")))
+        val legacy = run("read_file", """{"path":"src/main/java/a/Cp1251.java"}""")
+        assertFalse(legacy.ok)
+        assertTrue("UTF-8" in legacy.text, legacy.text)
+
+        // Java гасит классический (a+)+$, а этот шаблон перебирает минуты
+        write("Slow.txt", "a".repeat(60) + "!")
+        val started = System.nanoTime()
+        val slow = run("grep", """{"text":"(.*a){14}$","regex":true}""")
+        assertTrue((System.nanoTime() - started) / 1e9 < 10, "поиск прерван по времени")
+        assertFalse(slow.ok)
+    }
+
+    @Test
+    fun `loose edits delete lines cleanly and keep nested indentation`() {
+        val path = "src/main/java/a/Owner.java"
+        run("read_file", """{"path":"$path"}""")
+        assertTrue(run("edit_file", """{"path":"$path","old_text":"void delete() {\nrepo.delete(this);\n}","new_text":""}""").ok)
+        assertTrue(run("edit_file", """{"path":"$path","old_text":"void save() {\nrepo.save(this);\n}","new_text":"void save() {\n    if (ok) {\n        repo.save(this);\n    }\n}"}""").ok)
+        val text = ws.read(root.resolve(path))!!
+        assertTrue("    void save() {\n        if (ok) {\n            repo.save(this);\n        }\n    }" in text, text)
+        assertFalse("delete" in text, text)
+        assertFalse("    }\n\n\n" in text, "на месте удалённого блока нет лишней пустой строки: $text")
     }
 
     @Test

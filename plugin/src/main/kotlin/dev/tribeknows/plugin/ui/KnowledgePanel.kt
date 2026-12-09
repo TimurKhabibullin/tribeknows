@@ -186,7 +186,7 @@ class KnowledgePanel(
             action("Анализ сервиса: заметки об архитектуре, стиле, тестах…", AllIcons.Actions.Lightning, { selectedService() != null }) {
                 selectedService()?.let { AnalyzeDialog.start(project, scope, it) }
             },
-            action("Удалить проект или сервис", AllIcons.General.Remove, { selectedProject() != null && !selectedLinksNode() }) { deleteSelected() },
+            action("Удалить проект или сервис", AllIcons.General.Remove, { selectedNode().let { it is TribeProject || it is Service } }) { deleteSelected() },
             action("Обновить", AllIcons.Actions.Refresh) { reloadTree() },
         ), true).apply { targetComponent = tree }
 

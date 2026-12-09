@@ -23,6 +23,19 @@ object NoteFiles {
     data class Parsed(val attributes: Map<String, String>?, val body: String)
 
     fun notePath(root: Path, name: String): Path = root.resolve(DIR).resolve("$name.md")
+    /**
+     * Текст заметки для модели или null. Ссылка не читается: заметки бывают в git, и ссылка
+     * `.tribe/guidelines.md -> ~/.ssh/id_ed25519` отправила бы ключ в запрос к модели.
+     */
+    fun readNote(root: Path, name: String): String? {
+        val f = notePath(root, name)
+        if (!Files.isRegularFile(f, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return null
+        val dir = runCatching { root.resolve(DIR).toRealPath() }.getOrNull() ?: return null
+        val real = runCatching { f.toRealPath() }.getOrNull() ?: return null
+        if (real.parent != dir) return null
+        return runCatching { Files.readString(f) }.getOrNull()
+    }
+
     fun proposedPath(root: Path, name: String): Path = root.resolve(DIR).resolve(PROPOSED_DIR).resolve("$name.md")
 
     fun parse(text: String): Parsed {

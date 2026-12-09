@@ -48,12 +48,14 @@ class LinksDialog(
     projectName: String,
 ) : DialogWrapper(project, false) {
     private var services: List<Service> = emptyList()
+    private var loaded = false
 
     private val model = ListTableModel<ServiceLink>(
         column("Откуда") { it.fromName },
         column("Куда") { it.toName },
         column("Вид") { it.kind.title() },
-        column("Что связывает") { it.detail },
+        // Описание может прийти из service.yaml чужого репозитория: строка с <html> не должна стать разметкой
+        column("Что связывает") { it.detail.let { d -> if (d.trimStart().startsWith("<html", ignoreCase = true)) " $d" else d } },
         column("Статус") { status(it) },
     )
     private val table = TableView(model).apply {
@@ -112,6 +114,7 @@ class LinksDialog(
         // поэтому доставляется при любой модальности
         scope.coreThen(project, "TribeKnows: связи", { c -> c.services(projectId) to c.links(projectId) }, ModalityState.any()) { (s, links) ->
             services = s
+            loaded = true
             show(links)
             then()
         }
@@ -142,6 +145,7 @@ class LinksDialog(
     }
 
     private fun edit(link: ServiceLink?) {
+        if (!loaded) return
         if (services.size < 2) {
             Messages.showInfoMessage(project, "В проекте меньше двух сервисов: связывать нечего.", "Связи")
             return
@@ -187,8 +191,8 @@ class LinksDialog(
         init {
             title = if (link == null) "Новая связь" else "Изменить связь"
             if (link != null) {
-                from.item = services.first { it.id == link.fromServiceId }
-                to.item = services.first { it.id == link.toServiceId }
+                from.item = services.firstOrNull { it.id == link.fromServiceId }
+                to.item = services.firstOrNull { it.id == link.toServiceId }
                 from.isEnabled = false
                 to.isEnabled = false
                 kind.item = link.kind

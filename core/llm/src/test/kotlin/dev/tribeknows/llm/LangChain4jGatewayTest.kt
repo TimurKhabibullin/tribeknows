@@ -159,6 +159,16 @@ class LangChain4jGatewayTest {
     }
 
     @Test
+    fun `text held back before a real tool call is not lost`() = runBlocking {
+        val text = """{"id":"1","object":"chat.completion.chunk","model":"fake","choices":[{"index":0,"delta":{"content":"`A` нужно прочитать"}}]}"""
+        val url = startServer(raw = { listOf(text) + toolCallChunks("read_file", listOf("{\"path\":\"A.java\"}")) })
+        val events = gateway.chatStream(LlmRequest(settings(url), null, hello, tools = listOf(readFile))).toList()
+
+        assertEquals("`A` нужно прочитать", events.filterIsInstance<LlmEvent.Delta>().joinToString("") { it.text })
+        assertEquals("read_file", assertIs<LlmEvent.ToolCalls>(events.single { it is LlmEvent.ToolCalls }).calls.single().name)
+    }
+
+    @Test
     fun `with tools an ordinary answer is still streamed`() = runBlocking {
         val url = startServer()
         val events = gateway.chatStream(LlmRequest(settings(url), null, hello, tools = listOf(readFile))).toList()

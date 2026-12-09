@@ -41,6 +41,12 @@ import java.nio.file.Path
 object ChangeSetApplier {
     fun apply(project: Project, set: ChangeSet, files: List<FileChange>) {
         val written = ArrayList<VirtualFile>()
+        var deleted = 0
+        // Пользователь видит в диалоге относительный путь, а применяется абсолютный: они должны совпадать
+        files.firstOrNull { !consistent(it) }?.let {
+            notifyError(project, "TribeKnows: применение", "Путь ${it.path} не совпадает с ${it.absolutePath}: набор не применён")
+            return
+        }
         try {
             WriteCommandAction.writeCommandAction(project)
                 .withName("TribeKnows: ${set.title}")
@@ -49,8 +55,11 @@ object ChangeSetApplier {
                     for (f in files) {
                         val path = Path.of(f.absolutePath)
                         if (f.action == FileAction.DELETE) {
-                            // Удаление тоже отменяется общим Undo команды
-                            LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path)?.delete(this)
+                            // Удаление тоже отменяется общим Undo команды; каталоги не удаляются
+                            val vf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path) ?: continue
+                            if (vf.isDirectory) throw IllegalStateException("${f.path} — каталог: удаляются только файлы")
+                            vf.delete(this)
+                            deleted++
                             continue
                         }
                         val dir = VfsUtil.createDirectoryIfMissing(path.parent.toString())
@@ -74,11 +83,18 @@ object ChangeSetApplier {
         }
         // Анализатор IDE проверяет только открытые файлы: открываем все применённые, первый — на переднем плане
         written.reversed().forEachIndexed { i, vf -> FileEditorManager.getInstance(project).openFile(vf, i == written.lastIndex) }
-        check(project, set, files.filter { it.action != FileAction.DELETE }.map { it.path }, written)
+        check(project, set, files.filter { it.action != FileAction.DELETE }.map { it.path }, written, deleted)
     }
 
+    /** Относительный путь без `..` и абсолютный путь, который им заканчивается. */
+    private fun consistent(f: FileChange): Boolean = runCatching {
+        val rel = Path.of(f.path).normalize()
+        val abs = Path.of(f.absolutePath)
+        !rel.isAbsolute && rel.none { it.toString() == ".." } && abs.isAbsolute && abs.normalize() == abs && abs.endsWith(rel)
+    }.getOrDefault(false)
+
     /** Ждёт окончания анализа применённых файлов и собирает ошибки; есть ошибки — предлагает «Исправить». */
-    private fun check(project: Project, set: ChangeSet, paths: List<String>, files: List<VirtualFile>) {
+    private fun check(project: Project, set: ChangeSet, paths: List<String>, files: List<VirtualFile>, deleted: Int) {
         project.service<TribeProjectScope>().scope.launch {
             val deadline = System.currentTimeMillis() + 60_000
             val analyzer = DaemonCodeAnalyzerEx.getInstanceEx(project)
@@ -100,14 +116,15 @@ object ChangeSetApplier {
                     found.distinctBy { it.line to it.message }.take(30)
                 }
             }
-            withContext(Dispatchers.EDT) { report(project, set, files, problems) }
+            withContext(Dispatchers.EDT) { report(project, set, files, deleted, problems) }
         }
     }
 
-    private fun report(project: Project, set: ChangeSet, files: List<VirtualFile>, problems: List<FileProblem>) {
+    private fun report(project: Project, set: ChangeSet, files: List<VirtualFile>, deleted: Int, problems: List<FileProblem>) {
         if (problems.isEmpty()) {
+            val removed = if (deleted > 0) ", удалено: $deleted" else ""
             Notifications.Bus.notify(
-                Notification("TribeKnows", "TribeKnows", "Применено файлов: ${files.size}. Анализатор IDE ошибок не нашёл. Отменить — Edit → Undo.", NotificationType.INFORMATION),
+                Notification("TribeKnows", "TribeKnows", "Применено файлов: ${files.size}$removed. Анализатор IDE ошибок не нашёл. Отменить — Edit → Undo.", NotificationType.INFORMATION),
                 project,
             )
             return
@@ -121,7 +138,7 @@ object ChangeSetApplier {
         )
         n.addAction(NotificationAction.createSimpleExpiring("Исправить") {
             // Модель получает файлы в том виде, в каком они сейчас в редакторе, вместе с ошибками IDE
-            val current = set.copy(files = set.files.mapNotNull { f ->
+            val current = set.copy(files = set.files.filter { it.action != FileAction.DELETE }.mapNotNull { f ->
                 val vf = files.firstOrNull { it.path == Path.of(f.absolutePath).toString().replace('\\', '/') || it.path.endsWith(f.path) } ?: return@mapNotNull null
                 f.copy(content = FileDocumentManager.getInstance().getDocument(vf)?.text ?: f.content, problems = emptyList())
             })

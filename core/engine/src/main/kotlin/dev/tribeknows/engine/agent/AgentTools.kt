@@ -115,6 +115,10 @@ internal class AgentTools(
         )
     } catch (e: ToolException) {
         ToolOutcome(false, "Ошибка: ${e.message}")
+    } catch (e: Exception) {
+        // Нет прав на файл, сервис удалён во время работы и т. п.: модель узнаёт об ошибке и продолжает
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        ToolOutcome(false, "Ошибка: ${e.message ?: e.javaClass.simpleName}")
     }
 
     /** Предварительная проверка файла (FR-7.6): импорты классов сервиса и вызовы его методов. */
@@ -145,9 +149,8 @@ internal class AgentTools(
     private fun note(name: String, service: Service): String {
         val n = name.trim().removeSuffix(".md").lowercase()
         if (n !in ServiceNotes.ALL) throw ToolException("Заметки «$name» нет. Есть: ${ServiceNotes.ALL.joinToString()}")
-        val file = NoteFiles.notePath(ws.root(service), n)
-        if (!Files.isRegularFile(file)) return "У сервиса ${service.name} нет заметки $n: анализ ещё не запускался"
-        return NoteFiles.parse(Files.readString(file)).body.trim().take(NOTE_CHARS)
+        val text = NoteFiles.readNote(ws.root(service), n) ?: return "У сервиса ${service.name} нет заметки $n: анализ ещё не запускался"
+        return NoteFiles.parse(text).body.trim().take(NOTE_CHARS)
     }
 
     private fun services(): String = ws.services.joinToString("\n") { s ->
@@ -186,16 +189,19 @@ internal class AgentTools(
 
     private fun grep(service: Service, text: String, pathPattern: String?, regex: Boolean): String {
         if (text.isBlank()) throw ToolException("Пустой текст для поиска")
+        if (text.length > MAX_PATTERN) throw ToolException("Слишком длинный текст для поиска: не больше $MAX_PATTERN знаков")
         val pattern = if (regex) {
             runCatching { Regex(text, RegexOption.IGNORE_CASE) }.getOrElse { throw ToolException("Неверное регулярное выражение: ${it.message}") }
         } else Regex(Regex.escape(text), RegexOption.IGNORE_CASE)
         val files = if (pathPattern.isNullOrBlank()) ws.files(service) else ws.find(service, pathPattern)
         val out = ArrayList<String>()
         var total = 0
+        // Регулярное выражение модели может перебирать экспоненциально долго: поиск ограничен по времени
+        val deadline = System.nanoTime() + GREP_NANOS
         for (rel in files) {
             val content = runCatching { ws.read(ws.readable(service, rel)) }.getOrNull() ?: continue
             content.lineSequence().forEachIndexed { i, line ->
-                if (pattern.containsMatchIn(line)) {
+                if (pattern.containsMatchIn(TimedChars(line, deadline))) {
                     total++
                     if (out.size < GREP_LIMIT) out += "$rel:${i + 1}: ${line.trim().take(200)}"
                 }
@@ -311,10 +317,28 @@ internal class AgentTools(
         val starts = (0..lines.size - want.size).filter { i -> want.indices.all { j -> lines[i + j].trim() == want[j] } }
         if (starts.size != 1) return null
         val i = starts.single()
-        // Отступ первой строки файла сохраняется для новых строк, если модель его потеряла
-        val indent = lines[i].takeWhile { it == ' ' || it == '\t' }
-        val replacement = newText.trim('\n').lines().map { if (it.isNotBlank() && !it.startsWith(indent)) indent + it.trimStart() else it }
+        val body = newText.trim('\n')
+        // Пустой new_text удаляет строки целиком, без пустой строки на их месте
+        val newLines = if (body.isEmpty()) emptyList() else body.lines()
+        // Модель потеряла отступ: все новые строки сдвигаются на разницу с отступом файла, вложенность сохраняется
+        val fileIndent = lines[i].takeWhile { it == ' ' || it == '\t' }
+        val newIndent = newLines.firstOrNull { it.isNotBlank() }?.takeWhile { it == ' ' || it == '\t' }.orEmpty()
+        val replacement = if (fileIndent.length > newIndent.length && fileIndent.startsWith(newIndent)) {
+            val add = fileIndent.substring(newIndent.length)
+            newLines.map { if (it.isBlank()) it else add + it }
+        } else newLines
         return (lines.subList(0, i) + replacement + lines.subList(i + want.size, lines.size)).joinToString("\n")
+    }
+
+    /** Строка для регулярного выражения, которая прерывает поиск после [deadline]. */
+    private class TimedChars(private val text: CharSequence, private val deadline: Long) : CharSequence {
+        override val length get() = text.length
+        override fun get(index: Int): Char {
+            if (System.nanoTime() > deadline) throw ToolException("Поиск слишком долгий: упростите регулярное выражение или сузьте path_pattern")
+            return text[index]
+        }
+        override fun subSequence(startIndex: Int, endIndex: Int): CharSequence = TimedChars(text.subSequence(startIndex, endIndex), deadline)
+        override fun toString() = text.toString()
     }
 
     private fun scan(service: Service): ServiceScan = scans.getOrPut(service.id) { FactsCollector.scan(service, nestedRoots(service)) }
@@ -352,6 +376,8 @@ internal class AgentTools(
         private const val GREP_LIMIT = 60
         private const val SYMBOL_LIMIT = 20
         private const val MEMBERS = 25
+        private const val MAX_PATTERN = 500
+        private const val GREP_NANOS = 3_000_000_000L
 
         private val json = Json { isLenient = true }
 

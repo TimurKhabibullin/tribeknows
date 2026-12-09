@@ -40,6 +40,10 @@ class LinkService(
 ) {
     private val log = LoggerFactory.getLogger(LinkService::class.java)
     private val pending = ConcurrentHashMap<String, Job>()
+
+    private companion object {
+        const val MAX_DETAIL = 200
+    }
     private val evidenceSerializer = ListSerializer(LinkEvidence.serializer())
 
     fun links(projectId: String): List<ServiceLink> =
@@ -73,11 +77,15 @@ class LinkService(
         val now = System.currentTimeMillis()
         db.tx {
             val existing = db.query("SELECT * FROM service_link WHERE project_id = ?", projectId, map = ::row).associateBy { it.key() }
+            // Найденная связь, у которой пользователь поправил вид или описание, остаётся при своих доказательствах:
+            // та же находка не предлагается снова под старым описанием
+            val edited = existing.values.filter { it.manual && it.evidence.isNotEmpty() }.map { listOf(it.from, it.to, encode(it.evidence)) }.toSet()
             val seen = HashSet<List<String>>()
             for (f in found) {
                 val key = listOf(f.from.id, f.to.id, f.kind.name, f.detail)
                 seen += key
                 val old = existing[key]
+                if (old == null && listOf(f.from.id, f.to.id, encode(f.evidence)) in edited) continue
                 if (old == null) {
                     db.update(
                         "INSERT INTO service_link(id, project_id, from_service, to_service, kind, detail, status, manual, evidence, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
@@ -102,7 +110,8 @@ class LinkService(
         pending[projectId] = s.launch(Dispatchers.IO) {
             delay(delayMs)
             runCatching { discover(projectId) }.onFailure { log.warn("Поиск связей в проекте {}: {}", projectId, it.message) }
-            pending.remove(projectId)
+            // Только свою запись: следующий вызов мог уже положить новую задачу
+            coroutineContext[Job]?.let { pending.remove(projectId, it) }
         }
     }
 
@@ -141,9 +150,11 @@ class LinkService(
             ) { it.str("id") }
             if (clash != null) throw RegistryException("Такая связь уже есть")
         }
+        val edited = kind != old.kind || detail != old.detail
+        // Поправленная связь — решение пользователя: поиск её не удаляет и не предлагает исходную заново
         db.update(
-            "UPDATE service_link SET status = ?, kind = ?, detail = ?, updated_at = ? WHERE id = ?",
-            r.status ?: old.status, kind, detail, System.currentTimeMillis(), id,
+            "UPDATE service_link SET status = ?, kind = ?, detail = ?, manual = CASE WHEN ? = 1 THEN 1 ELSE manual END, updated_at = ? WHERE id = ?",
+            r.status ?: old.status, kind, detail, if (edited) 1 else 0, System.currentTimeMillis(), id,
         )
         registry.service(old.fromServiceId)?.let(::syncYaml)
         events.emit(CoreEvent.LinksChanged(old.projectId))
@@ -164,9 +175,11 @@ class LinkService(
         var changed = false
         for (s in services) {
             val yamlLinks = registry.readServiceYaml(java.nio.file.Path.of(s.rootPath))?.links ?: continue
-            for (l in yamlLinks) {
-                val to = services.firstOrNull { it.name.equals(l.service, ignoreCase = true) } ?: continue
+            for (yaml in yamlLinks) {
+                val to = services.firstOrNull { it.name.equals(yaml.service, ignoreCase = true) } ?: continue
                 if (to.id == s.id) continue
+                // Файл из репозитория: описание короткое и без управляющих символов — оно уходит в MCP и в таблицы
+                val l = yaml.copy(detail = yaml.detail.filter { !it.isISOControl() }.trim().take(MAX_DETAIL))
                 val existing = db.queryOne(
                     "SELECT id, status FROM service_link WHERE from_service = ? AND to_service = ? AND kind = ? AND detail = ?",
                     s.id, to.id, l.kind, l.detail,
@@ -186,11 +199,18 @@ class LinkService(
         if (changed) events.emit(CoreEvent.LinksChanged(projectId))
     }
 
-    /** В `service.yaml` сервиса-источника — его подтверждённые исходящие связи. */
+    /**
+     * В `service.yaml` сервиса-источника — его подтверждённые исходящие связи. Записи о сервисах,
+     * которых нет в этом реестре, остаются: файл общий, и коллега мог зарегистрировать больше сервисов.
+     */
     private fun syncYaml(service: Service) {
         val confirmed = links(service.projectId).filter { it.fromServiceId == service.id && it.status == LinkStatus.CONFIRMED }
             .map { YamlLink(it.toName, it.kind, it.detail) }
-        registry.updateServiceYaml(service) { it.copy(links = confirmed) }
+        val known = registry.services(service.projectId).map { it.name.lowercase() }.toSet()
+        registry.updateServiceYaml(service) { yaml ->
+            val foreign = yaml.links.filter { it.service.lowercase() !in known }
+            yaml.copy(links = confirmed + foreign)
+        }
     }
 
     // ---------- Строки таблицы ----------

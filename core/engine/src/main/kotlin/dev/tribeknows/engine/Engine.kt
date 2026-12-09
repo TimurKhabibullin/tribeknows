@@ -44,7 +44,9 @@ class Engine(
     val fileStates = FileStateStore(db)
     val code = CodeIndexer(registry, fileStates, indexes, embeddings, events, sources, ingestion)
     val links = dev.tribeknows.engine.links.LinkService(db, registry, events, scope)
-    val search = SearchService(registry, indexes, embeddings, linked = links::linked)
+    val search = SearchService(registry, indexes, embeddings, linked = links::linked) { scope ->
+        if (scope.kind == dev.tribeknows.protocol.ScopeKind.PROJECT) isLocalOnly(scope.id, null) else isLocalOnly(null, scope.id)
+    }
     val chat = ChatService(settings, secrets, gateway, search, history, localOnly = ::isLocalOnly)
     val analyzer = ServiceAnalyzer(registry, settings, secrets, gateway, history, code, events, sources, ingestion)
     val codegen = dev.tribeknows.engine.generate.CodeGenService(registry, settings, secrets, gateway, history, search, ::isLocalOnly)

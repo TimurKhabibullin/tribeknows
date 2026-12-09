@@ -169,6 +169,42 @@ class LinkServiceTest {
     }
 
     @Test
+    fun `an edited finding is not proposed again, and service yaml keeps links to unknown services`() {
+        val ids = shop()
+        val orders = e.registry.service(ids.getValue("orders"))!!
+        val links = e.links.discover(orders.projectId)
+        val found = links.first { it.status == LinkStatus.PROPOSED && it.evidence.isNotEmpty() }
+        e.links.update(found.id, UpdateLinkRequest(status = LinkStatus.CONFIRMED, detail = "поправлено"))
+        val again = e.links.discover(orders.projectId)
+        assertTrue(again.none { it.fromServiceId == found.fromServiceId && it.toServiceId == found.toServiceId && it.detail == found.detail }, again.describe().toString())
+        assertTrue(again.any { it.id == found.id && it.detail == "поправлено" && it.status == LinkStatus.CONFIRMED })
+
+        // Коллега зарегистрировал сервис billing, которого здесь нет: его запись в общем файле остаётся
+        e.registry.updateServiceYaml(orders) { it.copy(links = it.links + dev.tribeknows.protocol.YamlLink("billing", LinkKind.HTTP, "billing")) }
+        val kafka = again.first { it.fromServiceId == orders.id && it.kind == LinkKind.KAFKA }
+        e.links.update(kafka.id, UpdateLinkRequest(status = LinkStatus.CONFIRMED))
+        val yaml = Files.readString(ws.resolve("orders/.tribe/service.yaml"))
+        assertTrue("billing" in yaml && "order-created" in yaml, yaml)
+    }
+
+    @Test
+    fun `pom with external entities is not expanded`() {
+        val secret = Files.createTempFile("tribe-xxe", ".txt")
+        Files.writeString(secret, "TOPSECRET")
+        write(
+            "evil/pom.xml",
+            """<?xml version="1.0"?>
+            <!DOCTYPE project [ <!ENTITY x SYSTEM "${secret.toUri()}"> ]>
+            <project><groupId>g</groupId><artifactId>&x;</artifactId></project>""",
+        )
+        val p = e.registry.createProject("X")
+        val s = e.registry.createService(p.id, "evil", ws.resolve("evil").toString(), dev.tribeknows.protocol.ServiceKind.REPOSITORY, writeServiceYaml = false)
+        val profile = LinkExtractor.profile(s)
+        assertTrue(profile.artifacts.none { "TOPSECRET" in it } && profile.aliases.none { "TOPSECRET" in it }, profile.toString())
+        Files.delete(secret)
+    }
+
+    @Test
     fun `search covers linked services with lower weight unless narrowed`() {
         val ids = shop()
         val projectId = e.registry.service(ids.getValue("orders"))!!.projectId

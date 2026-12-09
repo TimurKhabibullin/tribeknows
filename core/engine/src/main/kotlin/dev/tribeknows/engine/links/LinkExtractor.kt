@@ -330,7 +330,14 @@ internal object LinkExtractor {
         val out = ArrayList<Pair<String?, String>>()
         val pom = root.resolve("pom.xml")
         if (Files.isRegularFile(pom)) runCatching {
-            val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = false }.newDocumentBuilder().parse(pom.toFile())
+            val doc = DocumentBuilderFactory.newInstance().apply {
+                isNamespaceAware = false
+                // Файл чужой: DOCTYPE запрещён, иначе внешние сущности читают локальные файлы и ходят в сеть (XXE)
+                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                isExpandEntityReferences = false
+                setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_DTD, "")
+                setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_SCHEMA, "")
+            }.newDocumentBuilder().parse(pom.toFile())
             val project = doc.documentElement
             fun child(parent: org.w3c.dom.Element, name: String) =
                 (0 until parent.childNodes.length).map { parent.childNodes.item(it) }.firstOrNull { it.nodeName == name }?.textContent?.trim()
@@ -345,7 +352,8 @@ internal object LinkExtractor {
             val text = runCatching { Files.readString(file) }.getOrNull() ?: continue
             val group = Regex("""(?m)^\s*group\s*=\s*["']([^"']+)["']""").find(text)?.groupValues?.get(1)
             val settings = listOf("settings.gradle.kts", "settings.gradle").map { root.resolve(it) }.firstOrNull { Files.isRegularFile(it) }
-            val project = settings?.let { s -> Regex("""rootProject\.name\s*=\s*["']([^"']+)["']""").find(Files.readString(s))?.groupValues?.get(1) }
+            val project = settings?.let { s -> runCatching { Files.readString(s) }.getOrNull() }
+                ?.let { Regex("""rootProject\.name\s*=\s*["']([^"']+)["']""").find(it)?.groupValues?.get(1) }
                 ?: root.fileName?.toString()
             if (project != null) out += group to project
         }

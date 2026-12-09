@@ -41,4 +41,14 @@ class TextToolCallsTest {
         assertTrue(TextToolCalls.mayStart("```"))
         assertFalse(TextToolCalls.mayStart("Сейчас"))
     }
+
+    @Test
+    fun `a call after a thinking block is still a call`() {
+        assertTrue(TextToolCalls.mayStart("<thi"))
+        assertTrue(TextToolCalls.mayStart("<think>долго думаю"))
+        assertTrue(TextToolCalls.mayStart("<think>думаю</think>\n{\"na"))
+        assertFalse(TextToolCalls.mayStart("<think>думаю</think>\nОтвет: класс A"))
+        val calls = TextToolCalls.parse("<think>нужно прочитать файл</think>\n{\"name\":\"read_file\",\"arguments\":{\"path\":\"A.java\"}}", tools)
+        assertEquals("read_file", calls?.single()?.name)
+    }
 }

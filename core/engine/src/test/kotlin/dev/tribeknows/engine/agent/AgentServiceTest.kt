@@ -182,7 +182,7 @@ class AgentServiceTest {
             )
         }
         script += { "Не получилось." }
-        val results = ask("Почини всё").filterIsInstance<ChatEvent.ToolResult>().associateBy { it.id }
+        val results = ask("Почини всё").filterIsInstance<ChatEvent.ToolResult>().associateBy { it.id.substringAfter(':') }
         assertFalse(results.getValue("a").ok, "выход за корень сервиса")
         assertFalse(results.getValue("b").ok, "файл с секретами")
         assertTrue(results.getValue("c").ok, "чтение другого сервиса проекта")
@@ -212,7 +212,9 @@ class AgentServiceTest {
     @Test
     fun `limits stop a looping model and old results are shortened`() {
         val agent = AgentService(e.registry, e.settings, e.secrets, gateway, e.chat, e.search, e.history, limits = AgentLimits(maxSteps = 12, keepResults = 2))
-        repeat(20) { script += { call("read_file", """{"path":"src/main/java/clinic/owners/Owner.java","from_line":${script.size % 50}}""") } }
+        // Результат чтения длиннее порога сокращения: иначе сокращать нечего
+        write(owners, "src/main/java/clinic/owners/Big.java", "package clinic.owners;\n\npublic class Big {\n" + (1..80).joinToString("\n") { "    int field$it;" } + "\n}\n")
+        repeat(20) { script += { call("read_file", """{"path":"src/main/java/clinic/owners/Big.java","from_line":${script.size % 50}}""") } }
         val steps = runBlocking {
             agent.chat(ChatRequest(listOf(ChatMessage(ChatRole.USER, "Почини Owner")), serviceId = ownersService.id, mode = ChatMode.CHANGE)).toList()
         }
@@ -220,8 +222,9 @@ class AgentServiceTest {
         assertTrue(steps.filterIsInstance<ChatEvent.Delta>().joinToString("") { it.text }.contains("12 шагов"))
         assertNotNull(steps.last() as? ChatEvent.Done)
         val last = gateway.requests.last().steps.filterIsInstance<LlmStep.ToolResult>()
-        assertTrue(last.dropLast(2).all { it.text.length < 600 }, "старые результаты сокращены")
-        assertTrue(last.takeLast(2).all { "public class Owner" in it.text || it.text.startsWith("src/") })
+        assertTrue(last.all { true } && last.size == 11, "результаты всех шагов, кроме последнего, ушли модели")
+        assertTrue(last.dropLast(2).all { it.text.length < 600 && "сокращено" in it.text }, "старые результаты сокращены")
+        assertTrue(last.takeLast(2).all { it.text.length > 600 }, "последние остаются целиком")
 
         // Одинаковые вызовы подряд: модель получает ошибку, затем агент останавливается
         script.clear()
@@ -232,6 +235,60 @@ class AgentServiceTest {
         }
         assertEquals(4, looped.count { it is ChatEvent.ToolCall })
         assertTrue(looped.filterIsInstance<ChatEvent.Delta>().joinToString("") { it.text }.contains("повторял"))
+    }
+
+    @Test
+    fun `a provider error keeps the edits made so far and counts the tokens`() {
+        script += { call("read_file", """{"path":"src/main/java/clinic/owners/Owner.java"}""") }
+        script += { call("write_file", """{"path":"src/main/java/clinic/owners/OwnerDto.java","content":"package clinic.owners;\n\npublic record OwnerDto(String name) { }\n"}""") }
+        script += { throw dev.tribeknows.llm.LlmException("Anthropic: 529 overloaded") }
+        val events = ask("Добавь OwnerDto")
+        val set = events.filterIsInstance<ChatEvent.Changes>().single().changeSet
+        assertEquals(listOf("src/main/java/clinic/owners/OwnerDto.java"), set.files.map { it.path })
+        assertTrue((events.last() as ChatEvent.Error).message.contains("529"))
+        assertTrue(e.history.usage(project.id).isNotEmpty(), "потраченные токены учтены")
+    }
+
+    @Test
+    fun `a file changed on disk after the previous change set is not rolled back`() {
+        val path = "src/main/java/clinic/owners/Owner.java"
+        val original = Files.readString(owners.resolve(path))
+        val previous = ChangeSet(
+            "prev", ownersService.id, GenerationKind.AGENT, "email",
+            listOf(FileChange(path, owners.resolve(path).toString(), FileAction.MODIFY, "", original + "// email\n", baseHash = dev.tribeknows.engine.code.CodeIndexer.sha256(original.toByteArray()))),
+        )
+        // Пользователь поправил файл руками после того набора
+        write(owners, path, original + "// ручная правка\n")
+        script += { "Готово." }
+        val events = ask("Продолжай", changeSet = previous)
+        assertTrue(events.none { it is ChatEvent.Changes }, "старая правка не перенесена поверх ручной")
+        assertTrue("изменились на диске" in gateway.requests.first { it.tools.isNotEmpty() }.messages.last().text)
+    }
+
+    @Test
+    fun `notes reached through a symbolic link do not reach the model`() {
+        val outside = Files.createTempFile("tribe-secret", ".md")
+        Files.writeString(outside, "SSH-PRIVATE-KEY")
+        Files.createDirectories(owners.resolve(".tribe"))
+        Files.createSymbolicLink(owners.resolve(".tribe/guidelines.md"), outside)
+        script += { call("get_note", """{"name":"guidelines"}""") }
+        script += { "Готово." }
+        ask("Добавь тест")
+        val request = gateway.requests.last { it.tools.isNotEmpty() }
+        assertFalse("SSH-PRIVATE-KEY" in request.system!!)
+        assertTrue(request.steps.filterIsInstance<LlmStep.ToolResult>().none { "SSH-PRIVATE-KEY" in it.text })
+        Files.delete(outside)
+    }
+
+    @Test
+    fun `a nested service is not changed from the enclosing one`() {
+        write(owners, "billing/src/main/java/b/Invoice.java", "package b;\npublic class Invoice { }\n")
+        e.registry.createService(project.id, "billing", owners.resolve("billing").toString(), ServiceKind.MODULE, writeServiceYaml = false)
+        script += { call("write_file", """{"path":"billing/src/main/java/b/Invoice.java","content":"x"}""", "w") }
+        script += { "Не вышло." }
+        val result = ask("Поправь Invoice").filterIsInstance<ChatEvent.ToolResult>().single()
+        assertFalse(result.ok)
+        assertTrue("billing" in result.summary, result.summary)
     }
 
     @Test

@@ -44,7 +44,7 @@ data class AgentLimits(
     val maxTokens: Int = 400_000,
     /** Сколько последних результатов инструментов остаются целиком; старые сокращаются ради контекста. */
     val keepResults: Int = 6,
-    /** Подряд одинаковых вызовов, после которых агент останавливается: модель зациклилась. */
+    /** Одинаковый вызов, повторённый столько раз подряд, не выполняется: модель получает ошибку; следующий повтор останавливает агента. */
     val maxRepeats: Int = 3,
 )
 
@@ -91,8 +91,33 @@ class AgentService(
     private fun agent(request: ChatRequest, text: String): Flow<ChatEvent> = flow {
         val usage = Usage()
         var model: ModelSettings? = null
-        var answer = StringBuilder()
+        val answer = StringBuilder()
         var chatId: String? = null
+        var started: Triple<Service, Workspace, AgentTools>? = null
+        val ru = Prompts.isRussian(text)
+
+        // Правки, сделанные до ошибки или остановки, не теряются: они приходят набором, как обычно
+        suspend fun FlowCollector<ChatEvent>.finish(m: ModelSettings, h: Service, w: Workspace, t: AgentTools) {
+            if (w.hasChanges) {
+                val set = withContext(Dispatchers.IO) {
+                    w.changes(Db.newId(), title(text), "${m.provider.name.lowercase()}:${m.model}", t::problems)
+                }
+                emit(ChatEvent.Changes(set))
+                answer.append("\n\n").append(AgentPrompts.changesSummary(set.files.map { "${it.action.name.lowercase()} ${it.path}" }, ru))
+            }
+            chatId?.let { history?.append(it, ChatRole.ASSISTANT, answer.toString().trim()) }
+            history?.recordUsage(h.projectId, ModelRole.CODEGEN, m.model, usage.input, usage.output)
+        }
+
+        suspend fun FlowCollector<ChatEvent>.failed(message: String) {
+            val m = model
+            val s = started
+            if (m != null && s != null) {
+                runCatching { finish(m, s.first, s.second, s.third) }.onFailure { if (it is CancellationException) throw it }
+            }
+            emit(ChatEvent.Error(message))
+        }
+
         try {
             val configured = settings.get().forRole(ModelRole.CODEGEN) ?: settings.get().forRole(ModelRole.CHAT)
                 ?: throw IllegalStateException("Модель не выбрана. Откройте Settings → Tools → TribeKnows и укажите модель генерации.")
@@ -107,33 +132,26 @@ class AgentService(
                 emit(ChatEvent.Started(id))
                 id
             }
-            val ws = Workspace(home, registry.services(home.projectId))
-            ws.seed(request.changeSet)
-            val tools = AgentTools(ws, search, linked, registry::nestedRoots)
-            val ru = Prompts.isRussian(text)
-            val system = withContext(Dispatchers.IO) { systemPrompt(home, ws, request.ide, ru) }
+            val w = Workspace(home, registry.services(home.projectId), registry::nestedRoots)
+            val stale = withContext(Dispatchers.IO) { w.seed(request.changeSet) }
+            val t = AgentTools(w, search, linked, registry::nestedRoots)
+            started = Triple(home, w, t)
+            val system = withContext(Dispatchers.IO) { systemPrompt(home, w, request.ide, ru) }
             val messages = request.messages.takeLast(MAX_HISTORY).let { list ->
                 val previous = request.changeSet?.takeIf { it.serviceId == home.id && it.files.isNotEmpty() }
                     ?.let { cs -> "\n\n" + AgentPrompts.previousChanges(cs.files.map { "${it.action.name.lowercase()} ${it.path}" }, ru) }.orEmpty()
-                if (list.isEmpty()) list else list.dropLast(1) + ChatMessage(ChatRole.USER, list.last().text + previous)
+                val staleNote = if (stale.isEmpty()) "" else "\n\n" + AgentPrompts.staleChanges(stale, ru)
+                if (list.isEmpty()) list else list.dropLast(1) + ChatMessage(ChatRole.USER, list.last().text + previous + staleNote)
             }
-            answer = run(model, ws, tools, system, messages, usage, ru)
-            if (ws.hasChanges) {
-                val set = withContext(Dispatchers.IO) {
-                    ws.changes(Db.newId(), title(text), "${model.provider.name.lowercase()}:${model.model}", tools::problems)
-                }
-                emit(ChatEvent.Changes(set))
-                answer.append("\n\n").append(AgentPrompts.changesSummary(set.files.map { "${it.action.name.lowercase()} ${it.path}" }, ru))
-            }
-            chatId?.let { history?.append(it, ChatRole.ASSISTANT, answer.toString().trim()) }
-            history?.recordUsage(home.projectId, ModelRole.CODEGEN, model.model, usage.input, usage.output)
+            run(model, w, t, system, messages, usage, answer, ru)
+            finish(model, home, w, t)
             emit(ChatEvent.Done(TokenUsage(usage.input, usage.output), model.model))
         } catch (e: CancellationException) {
             throw e
         } catch (e: LlmException) {
-            emit(ChatEvent.Error(describe(e, model)))
+            failed(describe(e, model))
         } catch (e: Exception) {
-            emit(ChatEvent.Error(e.message ?: e.javaClass.simpleName))
+            failed(e.message ?: e.javaClass.simpleName)
         }
     }
 
@@ -145,11 +163,11 @@ class AgentService(
         system: String,
         messages: List<ChatMessage>,
         usage: Usage,
+        answer: StringBuilder,
         ru: Boolean,
-    ): StringBuilder {
+    ) {
         val key = secrets.apiKey(model.provider)
         val steps = ArrayList<LlmStep>()
-        val answer = StringBuilder()
         var lastCall: String? = null
         var repeats = 0
         var nudged = false
@@ -174,13 +192,14 @@ class AgentService(
                 // один раз напоминаем довести дело инструментами
                 if (!nudged && !ws.hasChanges && (text.contains("```") || lastFailed)) {
                     nudged = true
-                    steps += LlmStep.Assistant(text.toString(), emptyList())
+                    // Пустое сообщение ассистента часть провайдеров отвергает
+                    steps += LlmStep.Assistant(text.toString().ifBlank { "…" }, emptyList())
                     steps += LlmStep.User(AgentPrompts.applyWithTools(ru))
                     emit(ChatEvent.Delta("\n\n"))
                     answer.append("\n\n")
                     continue
                 }
-                return answer
+                return
             }
             if (text.isNotEmpty()) {
                 emit(ChatEvent.Delta("\n\n"))
@@ -192,25 +211,26 @@ class AgentService(
                 val signature = call.name + call.arguments
                 repeats = if (signature == lastCall) repeats + 1 else 1
                 lastCall = signature
-                emit(ChatEvent.ToolCall(call.id, call.name, tools.summary(call)))
+                // id вызова уникален в пределах просьбы: Ollama и вызовы текстом на каждом шаге начинают с call_0
+                val eventId = "$step:${call.id}"
+                emit(ChatEvent.ToolCall(eventId, call.name, tools.summary(call)))
                 val outcome = if (repeats >= limits.maxRepeats) {
                     ToolOutcome(false, AgentPrompts.repeated(ru))
                 } else withContext(Dispatchers.IO) { tools.run(call) }
-                emit(ChatEvent.ToolResult(call.id, outcome.ok, outcome.text.lineSequence().first().take(200)))
+                emit(ChatEvent.ToolResult(eventId, outcome.ok, outcome.text.lineSequence().first().take(200)))
                 lastFailed = !outcome.ok
                 steps += LlmStep.ToolResult(call, outcome.text.take(MAX_RESULT_CHARS))
             }
-            if (repeats > limits.maxRepeats) return answer.append(stop(AgentPrompts.loopStop(ru)))
-            if (usage.total() > limits.maxTokens) return answer.append(stop(AgentPrompts.tokenStop(limits.maxTokens, ru)))
-            if (step == limits.maxSteps) return answer.append(stop(AgentPrompts.stepStop(limits.maxSteps, ru)))
+            if (repeats > limits.maxRepeats) return stop(answer, AgentPrompts.loopStop(ru))
+            if (usage.total() > limits.maxTokens) return stop(answer, AgentPrompts.tokenStop(limits.maxTokens, ru))
+            if (step == limits.maxSteps) return stop(answer, AgentPrompts.stepStop(limits.maxSteps, ru))
         }
-        return answer
     }
 
-    private suspend fun FlowCollector<ChatEvent>.stop(notice: String): String {
+    private suspend fun FlowCollector<ChatEvent>.stop(answer: StringBuilder, notice: String) {
         val text = "\n\n_${notice}_"
         emit(ChatEvent.Delta(text))
-        return text
+        answer.append(text)
     }
 
     /**
@@ -245,9 +265,8 @@ class AgentService(
     private fun systemPrompt(home: Service, ws: Workspace, ide: IdeContext?, ru: Boolean): String {
         val root = ws.root(home)
         val notes = listOf(ServiceNotes.GUIDELINES, ServiceNotes.CODE_STYLE, ServiceNotes.TESTING).mapNotNull { name ->
-            val f = NoteFiles.notePath(root, name)
-            if (!Files.isRegularFile(f)) null
-            else NoteFiles.parse(Files.readString(f)).body.trim().takeIf { it.isNotEmpty() }?.let { "${NoteFiles.DIR}/$name.md" to it.take(NOTE_CHARS) }
+            NoteFiles.readNote(root, name)?.let { NoteFiles.parse(it).body.trim() }?.takeIf { it.isNotEmpty() }
+                ?.let { "${NoteFiles.DIR}/$name.md" to it.take(NOTE_CHARS) }
         }
         val others = ws.services.filter { it.id != home.id }.map { it.name }
         val links = linked(home.id).map { (s, st) -> s.name + if (st == LinkStatus.PROPOSED) " (?)" else "" }

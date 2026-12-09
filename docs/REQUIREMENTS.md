@@ -219,7 +219,7 @@ Indexes are derived data: they can always be deleted and rebuilt from sources an
 ### 4.11. Agent in the chat
 
 - **FR-11.1.** The chat recognises by itself whether a message is a question or a request to change code. The chosen mode is shown next to the answer, and one click repeats the message in the other mode.
-- **FR-11.2.** A request is carried out by an agent: the model works in a loop and calls tools — search in the knowledge base including linked services, service notes, reading a file, finding files by name and text, finding a symbol in the code index, proposing a change to a file.
+- **FR-11.2.** A request is carried out by an agent: the model works in a loop and calls tools — search in the knowledge base including linked services, service notes, reading a file, finding files by name and text, finding a declaration in the code, proposing a change to a file.
 - **FR-11.3.** Proposed changes accumulate in a change set and are not written to the user's files; later tool calls already see them. The finished change set is shown in the chat and applied as in FR-7.3–FR-7.5.
 - **FR-11.4.** The agent checks its changes: the preliminary check from FR-7.6 after every edit, and the service's build and tests in a separate copy of the project, so the user's files stay untouched. Errors go back to the agent, which fixes them in further rounds. After applying, problems found by the IDE go back to the agent as well.
 - **FR-11.5.** Every tool call is visible in the chat. The user can stop the agent at any moment. A request has a limit of steps and tokens.

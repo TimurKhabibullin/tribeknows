@@ -45,7 +45,7 @@ object CodeFiles {
      * `*secret*` и `*credential*` — только для файлов с данными (конфигурация, тексты):
      * исходный код с такими именами (`SecretStore.kt`) секретов не содержит и нужен в индексе.
      */
-    private val SECRET_DATA_RULES = IgnoreRules.of("*secret*", "*Secret*", "*SECRET*", "*credential*", "*Credential*", "*CREDENTIAL*")
+    private val SECRET_DATA_RULES = IgnoreRules.of("*secret*", "*credential*")
     private val DATA_LANGS = setOf(CodeLang.YAML, CodeLang.PROPERTIES, CodeLang.TEXT, CodeLang.TOML, CodeLang.XML)
 
     private val BY_EXTENSION = mapOf(
@@ -76,10 +76,12 @@ object CodeFiles {
         return BY_EXTENSION[fileName.substringAfterLast('.', "").lowercase()]
     }
 
+    /** Имена сравниваются без учёта регистра: файловые системы macOS и Windows его не различают, `.ENV` — это `.env`. */
     fun isSecret(relative: String): Boolean {
-        if (SECRET_RULES.isIgnored(relative, isDirectory = false)) return true
+        val lower = relative.lowercase()
+        if (SECRET_RULES.isIgnored(lower, isDirectory = false)) return true
         val lang = langOf(relative.substringAfterLast('/'))
-        return (lang == null || lang in DATA_LANGS) && SECRET_DATA_RULES.isIgnored(relative, isDirectory = false)
+        return (lang == null || lang in DATA_LANGS) && SECRET_DATA_RULES.isIgnored(lower, isDirectory = false)
     }
 
     /**
@@ -115,7 +117,7 @@ object CodeFiles {
      */
     fun isIgnored(root: Path, relative: String, nestedIsIgnored: Boolean = false): Boolean {
         val parts = relative.split('/')
-        if (parts.dropLast(1).any { it in SKIP_DIRS }) return true
+        if (parts.dropLast(1).any { isSkippedDir(it) }) return true
         var rules = initialRules(root)
         var dir = root
         for ((i, part) in parts.withIndex()) {
@@ -133,7 +135,7 @@ object CodeFiles {
     }
 
     /** Служебный каталог, в который агент не пишет и не заглядывает: сборка, VCS, настройки IDE. */
-    fun isSkippedDir(name: String) = name in SKIP_DIRS
+    fun isSkippedDir(name: String) = name.lowercase() in SKIP_DIRS
 
     private fun initialRules(root: Path): IgnoreRules {
         var rules = IgnoreRules.EMPTY
@@ -182,7 +184,7 @@ object CodeFiles {
             val name = child.name
             val relative = if (relDir.isEmpty()) name else "$relDir/$name"
             if (attrs.isDirectory) {
-                if (name in SKIP_DIRS) continue
+                if (isSkippedDir(name)) continue
                 if (rules.isIgnored(relative, isDirectory = true)) continue
                 // Вложенный модуль со своим `.tribe/service.yaml` — отдельный сервис со своим индексом
                 if (Files.isRegularFile(child.resolve(NOTES_DIR).resolve("service.yaml"))) continue
@@ -199,7 +201,7 @@ object CodeFiles {
         val dir = root.resolve(NOTES_DIR)
         if (!Files.isDirectory(dir)) return
         Files.walk(dir, 3).use { s ->
-            s.filter { Files.isRegularFile(it) }.forEach { f ->
+            s.filter { Files.isRegularFile(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) }.forEach { f ->
                 val relative = root.relativize(f).toString().replace('\\', '/')
                 noteFile(root, f, relative)?.let { out += it }
             }

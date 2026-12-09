@@ -12,6 +12,10 @@ import dev.langchain4j.model.chat.request.json.JsonObjectSchema
 import dev.langchain4j.model.chat.response.ChatResponse
 import dev.langchain4j.model.chat.response.PartialResponse
 import dev.langchain4j.model.chat.response.PartialResponseContext
+import dev.langchain4j.model.chat.response.PartialThinking
+import dev.langchain4j.model.chat.response.PartialThinkingContext
+import dev.langchain4j.model.chat.response.PartialToolCall
+import dev.langchain4j.model.chat.response.PartialToolCallContext
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler
 import dev.langchain4j.model.chat.response.StreamingHandle
 import dev.langchain4j.model.googleai.GoogleAiGeminiStreamingChatModel
@@ -50,9 +54,20 @@ class LangChain4jGateway(
         val held = StringBuilder()
         var holding = toolNames.isNotEmpty()
 
+        // Ручка запроса приходит с первым кусочком ответа любого вида: текста, вызова или рассуждения.
+        // Если сбор уже отменён, запрос к провайдеру останавливается сразу — иначе он идёт до конца и оплачивается
+        fun attach(h: StreamingHandle) {
+            handle.set(h)
+            if (isClosedForSend) h.cancel()
+        }
+
         val handler = object : StreamingChatResponseHandler {
+            override fun onPartialToolCall(partial: PartialToolCall, context: PartialToolCallContext) = attach(context.streamingHandle())
+
+            override fun onPartialThinking(partial: PartialThinking, context: PartialThinkingContext) = attach(context.streamingHandle())
+
             override fun onPartialResponse(partial: PartialResponse, context: PartialResponseContext) {
-                handle.set(context.streamingHandle())
+                attach(context.streamingHandle())
                 var text = partial.text()
                 if (holding && !text.isNullOrEmpty()) {
                     held.append(text)
@@ -70,6 +85,8 @@ class LangChain4jGateway(
             override fun onCompleteResponse(response: ChatResponse) {
                 val requests = response.aiMessage()?.toolExecutionRequests().orEmpty()
                 if (requests.isNotEmpty()) {
+                    // Придержанное начало ответа — обычный текст рядом с настоящими вызовами
+                    if (held.isNotEmpty()) trySendBlocking(LlmEvent.Delta(held.toString()))
                     // Ollama и часть OpenAI-совместимых серверов не дают вызовам id: без него результат не связать с вызовом
                     val calls = requests.mapIndexed { i, r ->
                         LlmToolCall(r.id()?.takeIf { it.isNotBlank() } ?: "call_$i", r.name(), r.arguments()?.takeIf { it.isNotBlank() } ?: "{}")
@@ -109,13 +126,16 @@ class LangChain4jGateway(
             val probe = model.copy(maxOutputTokens = 64)
             val request = LlmRequest(probe, apiKey, listOf(ChatMessage(ChatRole.USER, "Reply with the single word: ok")))
             var gotAnything = false
-            withTimeout(30_000) {
+            withTimeout(ANSWER_PROBE_MS) {
                 chatStream(request).collect { gotAnything = true }
             }
             val ms = (System.nanoTime() - started) / 1_000_000
             if (!gotAnything) return ProviderTestResponse(false, "Модель не вернула ответ", ms)
-            val tools = callsTools(model, apiKey)
-            val toolsText = if (tools) "вызывает инструменты" else "не вызывает инструменты: агент в чате будет работать через генерацию по плану"
+            // Вся проверка укладывается в TEST_BUDGET_MS: плагин ждёт ответа 45 секунд
+            val left = TEST_BUDGET_MS - ms
+            if (left < MIN_TOOL_PROBE_MS) return ProviderTestResponse(true, "Подключение работает; умеет ли модель вызывать инструменты, проверить не успели — нажмите ещё раз", ms)
+            val tools = callsTools(model, apiKey, left)
+            val toolsText = if (tools) "вызывает инструменты" else "не вызывает инструменты: для агента в чате выберите другую модель генерации"
             ProviderTestResponse(true, "Подключение работает, модель $toolsText", ms, tools)
         } catch (e: CancellationException) {
             if (e is kotlinx.coroutines.TimeoutCancellationException) {
@@ -127,7 +147,7 @@ class LangChain4jGateway(
     }
 
     /** Просит модель вызвать простой инструмент. Модель без поддержки инструментов отвечает текстом или ошибкой. */
-    private suspend fun callsTools(model: ModelSettings, apiKey: String?): Boolean = try {
+    private suspend fun callsTools(model: ModelSettings, apiKey: String?, timeoutMs: Long): Boolean = try {
         val probe = LlmRequest(
             model.copy(maxOutputTokens = 256),
             apiKey,
@@ -135,7 +155,7 @@ class LangChain4jGateway(
             tools = listOf(LlmTool("current_time", "Returns the current time", listOf(LlmToolParam("timezone", "Time zone, for example UTC")))),
         )
         var called = false
-        withTimeout(60_000) {
+        withTimeout(timeoutMs) {
             chatStream(probe).collect { if (it is LlmEvent.ToolCalls) called = it.calls.any { c -> c.name == "current_time" } }
         }
         called
@@ -261,6 +281,10 @@ class LangChain4jGateway(
         const val DEFAULT_OLLAMA_CONTEXT = 8192
         const val DEFAULT_OLLAMA_URL = "http://localhost:11434"
         const val DEFAULT_MAX_OUTPUT_TOKENS = 4096
+
+        private const val ANSWER_PROBE_MS = 30_000L
+        private const val TEST_BUDGET_MS = 40_000L
+        private const val MIN_TOOL_PROBE_MS = 5_000L
 
         fun displayName(kind: ProviderKind): String = when (kind) {
             ProviderKind.ANTHROPIC -> "Anthropic"

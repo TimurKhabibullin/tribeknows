@@ -54,7 +54,7 @@ Every team has knowledge that lives in a wiki page nobody can find, a PDF from o
 - **Service analysis** writes seven Markdown notes to `.tribe/` — architecture, accepted approaches, code style, libraries, domain model, testing, integrations — with links to the code behind each statement. Links to files that do not exist are removed. Your manual edits are never overwritten: a new version is offered as a diff.
 
 **Code generation**
-- Tests for a class or method and CRUD layers for an entity (repository, DTO, mapper, service, controller, migration, tests — only the layers your project has) from the editor menu; free-form requests over MCP. Free-form requests move to the chat agent in stage 5.
+- Tests for a class or method and CRUD layers for an entity (repository, DTO, mapper, service, controller, migration, tests — only the layers your project has) from the editor menu; free-form requests from the editor menu and over MCP. In the IDE, free-form requests move to the chat agent in task 5.6.
 - The context is the project's own: its notes, the target class, signatures of the classes it uses, and samples of the same kind from the same service.
 - Imports and calls are checked against the project before you see the result. The change set opens as a diff; nothing touches the disk until you click Apply, and one Undo reverts everything. If the IDE finds errors after applying, one click sends them back to the model.
 
@@ -239,7 +239,7 @@ The plugin depends only on `protocol` and talks to the core over HTTP; `engine` 
 - [x] **Stage 2** — code index, service analysis and notes, IDE context, local-only mode
 - [x] **Stage 3** — code generation: tests, CRUD, free-form, diff and checks. The pipeline works; on local models generated tests mostly do not pass yet
 - [ ] **Stage 4** — links between services and search across them *(done)*; per-project settings, reliability, English UI *(after stage 5)*
-- [ ] **Stage 5** — an agent in the chat *(next)*: it tells a question from a request to change code, reads the project and the knowledge base through tools, proposes a change set, and runs the service's build and tests in a copy of the project until they pass
+- [ ] **Stage 5** — an agent in the chat *(in progress: the core part is done, the plugin UI is next)*: it tells a question from a request to change code, reads the project and the knowledge base through tools, proposes a change set, and runs the service's build and tests in a copy of the project until they pass
 
 ## Documentation
 

@@ -110,6 +110,9 @@ object BuildFiles {
             isNamespaceAware = false
             // Внешние сущности не загружаются: файл чужой
             setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            isExpandEntityReferences = false
+            setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_DTD, "")
+            setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_SCHEMA, "")
         }
         return factory.newDocumentBuilder().parse(text.byteInputStream()).documentElement
     }

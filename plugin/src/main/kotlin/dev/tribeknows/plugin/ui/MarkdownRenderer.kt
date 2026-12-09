@@ -16,8 +16,34 @@ object MarkdownRenderer {
     fun toHtml(markdown: String, linkCitations: Boolean): String {
         val source = if (linkCitations) linkCitations(markdown) else markdown
         val tree = MarkdownParser(flavour).buildMarkdownTreeFromString(source)
-        return HtmlGenerator(source, tree, flavour).generateHtml()
+        return sanitize(HtmlGenerator(source, tree, flavour).generateHtml())
     }
+
+    /**
+     * Ответ модели может быть подсказан чужим файлом или документом (prompt injection). Картинка по внешнему
+     * адресу загрузилась бы при показе и унесла данные в адресе без клика, поэтому теги, которые
+     * что-то загружают или исполняют, превращаются в текст. Ссылки остаются: по ним переходят только кликом.
+     */
+    fun sanitize(html: String): String = html
+        .replace(IMG) { m ->
+            val src = SRC.find(m.value)?.groupValues?.get(1).orEmpty()
+            "[картинка: " + escape(src) + "]"
+        }
+        .replace(ACTIVE) { m -> escape(m.value) }
+        // Swing грузит картинки и из CSS и атрибута background; текст вне тегов (код в ответе) не трогается
+        .replace(TAG) { m -> m.value.replace(LOADING_ATTR, "") }
+
+    private val IMG = Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE)
+    private val SRC = Regex("src\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE)
+    private val ACTIVE = Regex(
+        "</?(?:img|script|style|iframe|frame|frameset|object|embed|applet|link|meta|base|form|input|button|textarea|select|svg|video|audio|source)\\b[^>]*>",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val TAG = Regex("<[a-zA-Z][^>]*>")
+    private val LOADING_ATTR = Regex("\\s(?:style|background)\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)", RegexOption.IGNORE_CASE)
+
+    private fun escape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
     /** `[1]` и `[2, 3]` вне блоков кода превращаются в ссылки `tribe-cite:N`. */
     fun linkCitations(markdown: String): String {

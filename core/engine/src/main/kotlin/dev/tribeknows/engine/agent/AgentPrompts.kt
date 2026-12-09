@@ -44,6 +44,10 @@ internal object AgentPrompts {
     fun changesSummary(files: List<String>, ru: Boolean): String =
         (if (ru) "Набор изменений: " else "Change set: ") + files.joinToString()
 
+    fun staleChanges(paths: List<String>, ru: Boolean) =
+        if (ru) "Эти файлы изменились на диске после прошлого набора, и их прошлые правки не перенесены: ${paths.joinToString()}. Прочитайте их заново."
+        else "These files changed on disk after the previous change set, and their previous edits were not carried over: ${paths.joinToString()}. Read them again."
+
     fun applyWithTools(ru: Boolean) =
         if (ru) "Файлы пока не изменены. Внеси изменения инструментами ${AgentTools.EDIT} или ${AgentTools.WRITE}: если инструмент вернул ошибку, исправь вызов по её тексту. Затем кратко опиши, что сделано. Если менять ничего не нужно — так и скажи."
         else "No files have been changed yet. Make the changes with ${AgentTools.EDIT} or ${AgentTools.WRITE}; if a tool returned an error, fix the call as it says. Then briefly say what was done. If nothing needs changing, say so."

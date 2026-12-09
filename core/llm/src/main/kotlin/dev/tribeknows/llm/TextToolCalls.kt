@@ -19,13 +19,20 @@ internal object TextToolCalls {
 
     /** Может ли ответ, начинающийся с [prefix], оказаться вызовом: тогда его текст придерживается до конца. */
     fun mayStart(prefix: String): Boolean {
-        val t = prefix.trimStart()
+        var t = prefix.trimStart()
+        // Модели с рассуждением начинают с <think>…</think>; вызов может идти после него
+        if (THINK_OPEN.startsWith(t) && t.length < THINK_OPEN.length) return true
+        if (t.startsWith(THINK_OPEN)) {
+            val end = t.indexOf(THINK_CLOSE)
+            if (end < 0) return true
+            t = t.substring(end + THINK_CLOSE.length).trimStart()
+        }
         return t.isEmpty() || t[0] == '{' || t[0] == '[' || t.startsWith("`") || t.startsWith("<")
     }
 
     /** Вызовы из текста или null, если текст — не вызов известного инструмента. */
     fun parse(text: String, tools: Set<String>): List<LlmToolCall>? {
-        val body = text.trim().replace(TAG, "\n").trim().replace(FENCE, "").trim()
+        val body = withoutThinking(text).trim().replace(TAG, "\n").trim().replace(FENCE, "").trim()
         if (body.isEmpty() || body[0] !in "{[") return null
         val elements = runCatching { listOf(json.parseToJsonElement(body)) }.getOrNull()
             // Несколько объектов подряд, по одному на строку
@@ -41,6 +48,16 @@ internal object TextToolCalls {
         }
         return calls.ifEmpty { null }
     }
+
+    private fun withoutThinking(text: String): String {
+        val t = text.trimStart()
+        if (!t.startsWith(THINK_OPEN)) return text
+        val end = t.indexOf(THINK_CLOSE)
+        return if (end < 0) text else t.substring(end + THINK_CLOSE.length)
+    }
+
+    private const val THINK_OPEN = "<think>"
+    private const val THINK_CLOSE = "</think>"
 
     private fun arguments(e: JsonElement?): String = when {
         e == null -> "{}"

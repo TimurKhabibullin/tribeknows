@@ -45,9 +45,8 @@ class GenContextBuilder(private val scan: ServiceScan) {
 
     /** Заметки сервиса без служебного заголовка; `domain-model` — только разделы о нужных сущностях. */
     fun notes(names: List<String>, focus: List<String> = emptyList()): List<Pair<String, String>> = names.mapNotNull { name ->
-        val f = NoteFiles.notePath(scan.root, name)
-        if (!Files.isRegularFile(f)) return@mapNotNull null
-        var body = NoteFiles.parse(Files.readString(f)).body.trim()
+        val text = NoteFiles.readNote(scan.root, name) ?: return@mapNotNull null
+        var body = NoteFiles.parse(text).body.trim()
         if (name == ServiceNotes.DOMAIN_MODEL && focus.isNotEmpty()) body = relevantSections(body, focus)
         if (body.isBlank()) null else "${NoteFiles.DIR}/$name.md" to body
     }

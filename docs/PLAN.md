@@ -224,7 +224,7 @@ The chat gets a second mode: besides answering questions it carries out requests
 2. **Tool calling in `LlmGateway`.** LangChain4j already passes tool specifications and returns tool execution requests for Anthropic, OpenAI, Gemini and Ollama; the gateway gets a request with tools and an answer that is either text or tool calls. The connection test reports whether the model calls tools.
 3. **The loop (`AgentService` in `engine`).** The system prompt holds the service's `guidelines.md`, `code-style.md` and `testing.md` notes, the list of linked services and the IDE context of the message (open file, selection). Each step is one model call; tool calls are run by the core and their results go back. Limits: 30 steps and a token budget per request; the user stops the agent at any moment. Chat history and the last change set are part of the context, so "now add validation" continues the previous request.
 4. **Tools.**
-   - Read: `search_knowledge` (with linked services, section 4.5), `get_note`, `list_services` with links, `read_file` with a line range, `find_files` by glob, `grep`, `find_symbol` from the code index.
+   - Read: `search_knowledge` (with linked services, section 4.5), `get_note`, `list_services` with links, `read_file` with a line range, `find_files` by glob, `grep`, `find_symbol` by parsing the service's code.
    - Write: `write_file`, `edit_file` (replace an exact fragment), `delete_file`. They change an **overlay** — the change set in memory; later reads see it. After every edit the preliminary checks of ADR 0010 (imports, calls against the project's API) run and their findings go back to the model in the tool result.
    - Check: `run_build`, `run_tests` (a class or method). They run in the **verification copy**: a copy of the project in the core's data folder, synced incrementally by file state, with the overlay written on top. The user's tree is never touched before Apply. The service's own wrapper (`./gradlew`, `./mvnw`) is used; the output is cut to errors and failed assertions. The first run in a session asks the user.
    - Paths outside the project's services are refused; there is no shell and no network access.
@@ -237,7 +237,7 @@ The chat gets a second mode: besides answering questions it carries out requests
 
 Estimates are in working days of one full-time developer; for evening work multiply by about three. About 62 days in total.
 
-**Progress (2026-12-09).** Stages 0–3 are done; stage 4 — tasks 4.1–4.3. Stage 5, the agent, is in progress: 5.1–5.5 are done ([ADR 0012](adr/0012-agent.md)); 4.4–4.7 follow it.
+**Progress (2026-12-10).** Stages 0–3 are done; stage 4 — tasks 4.1–4.3. Stage 5, the agent, is in progress: 5.1–5.5 are done ([ADR 0012](adr/0012-agent.md)); 4.4–4.7 follow it.
 
 ### Stage 0. Skeleton and risk checks (6 days)
 
@@ -314,7 +314,7 @@ Goal: a working end-to-end path and answers to technical questions before the ma
 | # | Task |
 |---|---|
 | 4.1 | Link extractors and matching producers with consumers |
-| 4.2 | Confirming and editing links in the wizard and in the knowledge base tree; writing them to `service.yaml` |
+| 4.2 | Confirming and editing links in the links dialog of the knowledge base tree; writing them to `service.yaml` |
 | 4.3 | Search across linked services with weights and a service label; a scope switch in the chat |
 | 4.4 | Per-project settings overrides |
 | 4.5 | Reliability: detecting a corrupted index and rebuilding it, log rotation, a debug mode showing the context |

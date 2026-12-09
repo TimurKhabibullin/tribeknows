@@ -36,6 +36,8 @@ class SearchService(
     private val textWeight: Double = TEXT_WEIGHT,
     /** Связанные сервисы и лучший статус связи с ними (FR-5.3). */
     private val linked: (serviceId: String) -> List<Pair<dev.tribeknows.protocol.Service, dev.tribeknows.protocol.LinkStatus>> = { emptyList() },
+    /** Режим «только локальные модели» для области (FR-9.5): тогда запрос не уходит облачной модели эмбеддингов. */
+    private val localOnly: (Scope) -> Boolean = { false },
 ) {
     private val log = LoggerFactory.getLogger(SearchService::class.java)
 
@@ -71,7 +73,9 @@ class SearchService(
         if (existing.isEmpty() || query.isBlank()) return SearchResult(emptyList(), null, scopes)
 
         val currentModel = embeddings.modelId
-        val needVector = existing.any { (_, idx) -> idx.meta.embeddingModel == currentModel && idx.chunkCount > 0 }
+        // Индекс мог быть построен облачной моделью до включения режима локальных моделей: тогда только полнотекстовый поиск
+        val cloudBlocked = embeddings.isCloud && existing.any { (ws, _) -> localOnly(ws.scope) }
+        val needVector = !cloudBlocked && existing.any { (_, idx) -> idx.meta.embeddingModel == currentModel && idx.chunkCount > 0 }
         val queryVector = if (needVector) {
             runCatching { embeddings.current().embedQuery(query) }
                 .onFailure { log.warn("Векторный поиск недоступен: {}", it.message) }
