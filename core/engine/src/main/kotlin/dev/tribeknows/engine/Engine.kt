@@ -60,6 +60,8 @@ class Engine(
             }
             // Сверка с диском: правки, сделанные пока ядро не работало, доиндексируются
             registry.services().forEach { code.sync(it.id) }
+            // Связи сверяются с кодом при каждом старте: решения пользователя сохраняются (FR-5.1)
+            registry.projects().forEach { links.discoverLater(it.id) }
         }
     }
 
