@@ -96,7 +96,7 @@ flowchart LR
 
 The plugin is a thin client: it stores no indexes and never calls a model directly. The core is a separate process that serves every IDE window, survives an IDE restart, and exits by itself after 15 minutes of idling. The same core serves external agents over MCP, so Claude Code gets the same answers as the chat window.
 
-The design is written down in the [requirements](docs/REQUIREMENTS.md), the [implementation plan](docs/PLAN.md) and eleven [architecture decision records](docs/adr/).
+The design is written down in the [requirements](docs/REQUIREMENTS.md), the [implementation plan](docs/PLAN.md) and twelve [architecture decision records](docs/adr/).
 
 ## Measured, not guessed
 
@@ -227,6 +227,7 @@ The plugin depends only on `protocol` and talks to the core over HTTP; `engine` 
 | `./gradlew :eval:codeBench --args="<repo>"` | Code indexing speed |
 | `./gradlew :eval:analyzeBench --args="<service> ollama:gemma3:4b"` | Service analysis: time, tokens, links |
 | `./gradlew :eval:genEval --args="<maven project> <classes.txt> <provider:model> [JAVA_HOME]"` | Share of generated tests that compile and pass |
+| `./gradlew :eval:intentEval --args="[provider:model …]"` | Question or request to change code: rules alone and with a model |
 
 `testdata/fetch-external.sh` clones Spring PetClinic Microservices at a pinned commit for the code benches.
 

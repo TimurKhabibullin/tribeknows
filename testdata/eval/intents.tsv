@@ -1,0 +1,61 @@
+# Вопрос или просьба изменить код (задача 5.2). Метка	сообщение. Сообщения написаны как в настоящем чате о PetClinic, а не под правила.
+CHANGE	Добавь в OwnerResource эндпоинт удаления владельца
+CHANGE	Сделай тесты для VisitResource
+CHANGE	Переименуй метод findOwner в getOwner во всех слоях
+CHANGE	напиши маппер для Pet в стиле OwnerEntityMapper
+CHANGE	Можешь добавить валидацию телефона в OwnerRequest?
+CHANGE	Удали неиспользуемые импорты в customers-service
+CHANGE	Нужно добавить поле email в Owner с миграцией
+CHANGE	Тест OwnerResourceTest падает с NPE. Почини
+CHANGE	Вынеси логику создания визита из контроллера в сервис
+CHANGE	Покрой тестами VetResource
+CHANGE	давай заменим RestTemplate на WebClient в api-gateway
+CHANGE	Хочу, чтобы при удалении владельца удалялись и его питомцы. Сделай
+CHANGE	Сгенерируй CRUD для сущности Specialty
+CHANGE	Не мог бы ты переписать этот метод на стримы?
+CHANGE	Исправь ошибку компиляции в PetResource.java
+CHANGE	Найди и удали дублирующиеся зависимости в pom.xml
+CHANGE	Поменяй уровень логирования на DEBUG для пакета customers
+CHANGE	Хотелось бы добавить пагинацию в список владельцев
+CHANGE	Реализуй кеширование списка ветеринаров
+CHANGE	Подключи Resilience4j к вызову vets-service из gateway
+CHANGE	Нужен эндпоинт, который вернёт питомцев владельца по id. Добавь его
+CHANGE	Отрефактори OwnerResource: слишком длинный метод updateOwner
+CHANGE	Убери аннотацию @Timed с контроллеров
+CHANGE	Сделай так же, как в PetResource, только для визитов
+CHANGE	Обнови версию Spring Cloud до последней
+CHANGE	Создай DTO для ответа со списком визитов
+CHANGE	пожалуйста, допиши проверку на null в findById
+CHANGE	Добавь в README раздел про запуск через docker compose
+CHANGE	В OwnerResource нет обработки 404. Добавь
+CHANGE	Можно сделать, чтобы visits-service возвращал визиты отсортированными по дате?
+QUESTION	Как хранятся специальности ветеринаров в базе данных?
+QUESTION	Что делает OwnerEntityMapper?
+QUESTION	Почему api-gateway ходит в genai-service?
+QUESTION	Где настраивается порт customers-service?
+QUESTION	Объясни, как работает circuit breaker в gateway
+QUESTION	Какие тесты есть у visits-service?
+QUESTION	Есть ли в проекте миграции Flyway?
+QUESTION	Напиши, как запустить проект локально
+QUESTION	Расскажи про архитектуру PetClinic
+QUESTION	Тест OwnerResourceTest падает с NPE, в чём может быть причина?
+QUESTION	Можно ли удалить владельца, у которого есть питомцы?
+QUESTION	Покажи, где создаётся визит
+QUESTION	Этот метод потокобезопасен?
+QUESTION	Зачем здесь @Timed на контроллере?
+QUESTION	В каком сервисе живёт сущность Vet
+QUESTION	Нужно ли добавлять миграцию при новом поле в Owner?
+QUESTION	Хочу понять, как связаны customers-service и visits-service
+QUESTION	Сравни, как обрабатываются ошибки в customers-service и vets-service
+QUESTION	OwnerResource без тестов?
+QUESTION	Сколько эндпоинтов у customers-service
+CHANGE	Add a delete endpoint to OwnerResource
+CHANGE	Write unit tests for VisitResource
+CHANGE	Can you rename findOwner to getOwner across all layers?
+CHANGE	The build fails on PetResource.java. Fix it please
+CHANGE	I need to add an email field to Owner with a Flyway migration
+QUESTION	How are vet specialties stored in the database?
+QUESTION	Why does the gateway call genai-service?
+QUESTION	Explain the retry configuration in api-gateway
+QUESTION	Is there any caching in vets-service?
+QUESTION	What would break if I removed the Pet entity?

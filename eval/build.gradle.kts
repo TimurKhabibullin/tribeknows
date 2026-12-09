@@ -62,3 +62,10 @@ tasks.register<JavaExec>("genEval") {
     jvmArgs("-Xmx3g")
     workingDir = rootProject.projectDir
 }
+
+// Вопрос или просьба изменить код (задача 5.2): ./gradlew :eval:intentEval --args="ollama:qwen2.5-coder:7b"
+tasks.register<JavaExec>("intentEval") {
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dev.tribeknows.eval.IntentEvalKt")
+    workingDir = rootProject.projectDir
+}
