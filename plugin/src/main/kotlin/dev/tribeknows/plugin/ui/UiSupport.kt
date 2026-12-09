@@ -4,6 +4,7 @@ import com.intellij.notification.Notification
 import com.intellij.notification.NotificationType
 import com.intellij.notification.Notifications
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.project.Project
 import com.intellij.util.ui.JBUI
 import dev.tribeknows.plugin.core.CoreClient
@@ -84,10 +85,23 @@ fun <T> CoroutineScope.coreThen(
     title: String,
     request: (CoreClient) -> T,
     onResult: (T) -> Unit,
-): Job = launch {
+): Job {
+    // Ответ доставляется с модальностью вызывающего места: из модального диалога — пока он открыт,
+    // иначе обработчик ждал бы закрытия диалога
+    val modality = com.intellij.openapi.application.ModalityState.current()
+    return launch { coreCall(project, title, request, onResult, modality) }
+}
+
+private suspend fun <T> coreCall(
+    project: Project?,
+    title: String,
+    request: (CoreClient) -> T,
+    onResult: (T) -> Unit,
+    modality: com.intellij.openapi.application.ModalityState,
+) {
     try {
         val result = TribeCoreService.getInstance().call(request)
-        withContext(Dispatchers.EDT) { onResult(result) }
+        withContext(Dispatchers.EDT + modality.asContextElement()) { onResult(result) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
