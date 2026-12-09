@@ -138,6 +138,8 @@ class ChatService(
                     emit(ChatEvent.Delta(event.text))
                 }
                 is LlmEvent.Done -> done = event
+                // Инструменты в этом запросе не передаются
+                is LlmEvent.ToolCalls -> Unit
             }
         }
         beforeDone()

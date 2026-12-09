@@ -28,7 +28,12 @@ class LangChain4jGatewayTest {
         server?.stop(0)
     }
 
-    private fun startServer(status: Int = 200, chunks: List<String> = listOf("При", "вет", "!")): String {
+    private fun startServer(
+        status: Int = 200,
+        chunks: List<String> = listOf("При", "вет", "!"),
+        // Готовые JSON-куски потока вместо текстовых: для вызовов инструментов
+        raw: ((body: String) -> List<String>)? = null,
+    ): String {
         val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         s.createContext("/v1/chat/completions") { ex ->
             lastBody = ex.requestBody.readBytes().decodeToString()
@@ -46,10 +51,13 @@ class LangChain4jGatewayTest {
                     out.write("data: $json\n\n".toByteArray())
                     out.flush()
                 }
-                for (c in chunks) {
-                    send("""{"id":"1","object":"chat.completion.chunk","model":"fake","choices":[{"index":0,"delta":{"content":"$c"}}]}""")
+                val lines = raw?.invoke(lastBody) ?: chunks.map { c ->
+                    """{"id":"1","object":"chat.completion.chunk","model":"fake","choices":[{"index":0,"delta":{"content":"$c"}}]}"""
                 }
-                send("""{"id":"1","object":"chat.completion.chunk","model":"fake","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}""")
+                lines.forEach(::send)
+                if (raw == null) {
+                    send("""{"id":"1","object":"chat.completion.chunk","model":"fake","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}""")
+                }
                 send("""{"id":"1","object":"chat.completion.chunk","model":"fake","choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}}""")
                 out.write("data: [DONE]\n\n".toByteArray())
             }
@@ -94,6 +102,87 @@ class LangChain4jGatewayTest {
         server?.stop(0)
         val failed = gateway.test(settings(url), null)
         assertFalse(failed.ok)
+    }
+
+    private fun toolCallChunks(name: String, argParts: List<String>): List<String> {
+        val first = """{"id":"1","object":"chat.completion.chunk","model":"fake","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_7","type":"function","function":{"name":"$name","arguments":""}}]}}]}"""
+        val parts = argParts.map { a ->
+            val escaped = a.replace("\\", "\\\\").replace("\"", "\\\"")
+            """{"id":"1","object":"chat.completion.chunk","model":"fake","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"$escaped"}}]}}]}"""
+        }
+        val finish = """{"id":"1","object":"chat.completion.chunk","model":"fake","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"""
+        return listOf(first) + parts + finish
+    }
+
+    private val readFile = LlmTool(
+        "read_file",
+        "Reads a file of the service",
+        listOf(LlmToolParam("path", "Path from the service root"), LlmToolParam("from_line", "First line", LlmToolParam.Type.INTEGER, required = false)),
+    )
+
+    @Test
+    fun `tool calls are sent with their schema and come back assembled`() = runBlocking {
+        val url = startServer(raw = { toolCallChunks("read_file", listOf("{\"path\":", "\"src/A.java\"}")) })
+        val events = gateway.chatStream(LlmRequest(settings(url), null, hello, tools = listOf(readFile))).toList()
+
+        val calls = assertIs<LlmEvent.ToolCalls>(events.single { it is LlmEvent.ToolCalls }).calls
+        assertEquals(listOf(LlmToolCall("call_7", "read_file", """{"path":"src/A.java"}""")), calls)
+        assertIs<LlmEvent.Done>(events.last())
+        assertTrue("\"read_file\"" in lastBody && "\"from_line\"" in lastBody, lastBody)
+        assertTrue(Regex(""""required"\s*:\s*\[\s*"path"\s*]""").containsMatchIn(lastBody), "необязательный параметр не должен попасть в required: $lastBody")
+    }
+
+    @Test
+    fun `agent steps go to the provider as tool messages`() = runBlocking {
+        val url = startServer()
+        val call = LlmToolCall("call_7", "read_file", """{"path":"src/A.java"}""")
+        val steps = listOf(
+            LlmStep.Assistant("", listOf(call)),
+            LlmStep.ToolResult(call, "class A {}"),
+            LlmStep.User("Ошибки IDE: нет"),
+        )
+        gateway.chatStream(LlmRequest(settings(url), null, hello, tools = listOf(readFile), steps = steps)).toList()
+
+        assertTrue("\"tool_call_id\":\"call_7\"" in lastBody.replace(" ", ""), lastBody)
+        assertTrue("class A {}" in lastBody)
+        assertTrue("Ошибки IDE: нет" in lastBody)
+    }
+
+    @Test
+    fun `a call written as text is recognised and not streamed as text`() = runBlocking {
+        val call = """{\"name\": \"read_file\", \"arguments\": {\"path\": \"A.java\"}}"""
+        val url = startServer(chunks = listOf("  ", call.substring(0, 10), call.substring(10)))
+        val events = gateway.chatStream(LlmRequest(settings(url), null, hello, tools = listOf(readFile))).toList()
+
+        assertTrue(events.none { it is LlmEvent.Delta }, events.toString())
+        assertEquals("read_file", assertIs<LlmEvent.ToolCalls>(events.single { it is LlmEvent.ToolCalls }).calls.single().name)
+    }
+
+    @Test
+    fun `with tools an ordinary answer is still streamed`() = runBlocking {
+        val url = startServer()
+        val events = gateway.chatStream(LlmRequest(settings(url), null, hello, tools = listOf(readFile))).toList()
+        assertEquals("Привет!", events.filterIsInstance<LlmEvent.Delta>().joinToString("") { it.text })
+        assertTrue(events.none { it is LlmEvent.ToolCalls })
+    }
+
+    @Test
+    fun `test reports tool support`() = runBlocking {
+        val url = startServer(raw = { body ->
+            if ("current_time" in body) toolCallChunks("current_time", listOf("{\"timezone\":\"UTC\"}"))
+            else listOf("""{"id":"1","object":"chat.completion.chunk","model":"fake","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}""")
+        })
+        val result = gateway.test(settings(url), null)
+        assertTrue(result.ok, result.message)
+        assertEquals(true, result.toolCalling)
+    }
+
+    @Test
+    fun `test reports a model that answers with text instead of calling the tool`() = runBlocking {
+        val url = startServer()
+        val result = gateway.test(settings(url), null)
+        assertTrue(result.ok)
+        assertEquals(false, result.toolCalling)
     }
 
     @Test

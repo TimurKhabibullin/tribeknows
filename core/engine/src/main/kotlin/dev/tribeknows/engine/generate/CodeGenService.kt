@@ -293,6 +293,8 @@ class CodeGenService(
             when (e) {
                 is LlmEvent.Delta -> answer.append(e.text)
                 is LlmEvent.Done -> done = e
+                // Инструменты в этом запросе не передаются
+                is LlmEvent.ToolCalls -> Unit
             }
         }
         done?.usage?.let { u ->

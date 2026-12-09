@@ -218,6 +218,8 @@ class ServiceAnalyzer(
                 when (e) {
                     is LlmEvent.Delta -> answer.append(e.text)
                     is LlmEvent.Done -> done = e
+                    // Инструменты в этом запросе не передаются
+                    is LlmEvent.ToolCalls -> Unit
                 }
             }
         history.recordUsage(service.projectId, ModelRole.ANALYSIS, done?.model ?: model.model, done?.usage?.inputTokens, done?.usage?.outputTokens)

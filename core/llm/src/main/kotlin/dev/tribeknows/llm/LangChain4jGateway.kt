@@ -1,10 +1,14 @@
 package dev.tribeknows.llm
 
+import dev.langchain4j.agent.tool.ToolExecutionRequest
+import dev.langchain4j.agent.tool.ToolSpecification
 import dev.langchain4j.data.message.AiMessage
+import dev.langchain4j.data.message.ToolExecutionResultMessage
 import dev.langchain4j.data.message.SystemMessage
 import dev.langchain4j.data.message.UserMessage
 import dev.langchain4j.model.anthropic.AnthropicStreamingChatModel
 import dev.langchain4j.model.chat.StreamingChatModel
+import dev.langchain4j.model.chat.request.json.JsonObjectSchema
 import dev.langchain4j.model.chat.response.ChatResponse
 import dev.langchain4j.model.chat.response.PartialResponse
 import dev.langchain4j.model.chat.response.PartialResponseContext
@@ -41,11 +45,22 @@ class LangChain4jGateway(
     override fun chatStream(request: LlmRequest): Flow<LlmEvent> = callbackFlow {
         val model = buildModel(request.model, request.apiKey)
         val handle = AtomicReference<StreamingHandle?>()
+        // С инструментами начало ответа придерживается, пока не ясно, что это не вызов, написанный текстом
+        val toolNames = request.tools.map { it.name }.toSet()
+        val held = StringBuilder()
+        var holding = toolNames.isNotEmpty()
 
         val handler = object : StreamingChatResponseHandler {
             override fun onPartialResponse(partial: PartialResponse, context: PartialResponseContext) {
                 handle.set(context.streamingHandle())
-                val text = partial.text()
+                var text = partial.text()
+                if (holding && !text.isNullOrEmpty()) {
+                    held.append(text)
+                    if (TextToolCalls.mayStart(held.toString())) return
+                    holding = false
+                    text = held.toString()
+                    held.clear()
+                }
                 if (!text.isNullOrEmpty()) {
                     // Получатель закрыт — значит, сбор отменён: останавливаем запрос к провайдеру
                     if (trySendBlocking(LlmEvent.Delta(text)).isFailure) context.streamingHandle().cancel()
@@ -53,6 +68,17 @@ class LangChain4jGateway(
             }
 
             override fun onCompleteResponse(response: ChatResponse) {
+                val requests = response.aiMessage()?.toolExecutionRequests().orEmpty()
+                if (requests.isNotEmpty()) {
+                    // Ollama и часть OpenAI-совместимых серверов не дают вызовам id: без него результат не связать с вызовом
+                    val calls = requests.mapIndexed { i, r ->
+                        LlmToolCall(r.id()?.takeIf { it.isNotBlank() } ?: "call_$i", r.name(), r.arguments()?.takeIf { it.isNotBlank() } ?: "{}")
+                    }
+                    trySendBlocking(LlmEvent.ToolCalls(calls))
+                } else if (held.isNotEmpty()) {
+                    val calls = TextToolCalls.parse(held.toString(), toolNames)
+                    trySendBlocking(if (calls != null) LlmEvent.ToolCalls(calls) else LlmEvent.Delta(held.toString()))
+                }
                 val usage = response.tokenUsage()?.let { TokenUsage(it.inputTokenCount(), it.outputTokenCount()) }
                 trySendBlocking(LlmEvent.Done(usage, response.modelName() ?: request.model.model))
                 close()
@@ -64,7 +90,10 @@ class LangChain4jGateway(
         }
 
         try {
-            model.chat(LcRequest.builder().messages(toLcMessages(request)).build(), handler)
+            val lcRequest = LcRequest.builder().messages(toLcMessages(request))
+                .apply { if (request.tools.isNotEmpty()) toolSpecifications(request.tools.map(::toSpecification)) }
+                .build()
+            model.chat(lcRequest, handler)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -84,8 +113,10 @@ class LangChain4jGateway(
                 chatStream(request).collect { gotAnything = true }
             }
             val ms = (System.nanoTime() - started) / 1_000_000
-            if (gotAnything) ProviderTestResponse(true, "Подключение работает", ms)
-            else ProviderTestResponse(false, "Модель не вернула ответ", ms)
+            if (!gotAnything) return ProviderTestResponse(false, "Модель не вернула ответ", ms)
+            val tools = callsTools(model, apiKey)
+            val toolsText = if (tools) "вызывает инструменты" else "не вызывает инструменты: агент в чате будет работать через генерацию по плану"
+            ProviderTestResponse(true, "Подключение работает, модель $toolsText", ms, tools)
         } catch (e: CancellationException) {
             if (e is kotlinx.coroutines.TimeoutCancellationException) {
                 ProviderTestResponse(false, "Нет ответа за 30 секунд")
@@ -95,6 +126,41 @@ class LangChain4jGateway(
         }
     }
 
+    /** Просит модель вызвать простой инструмент. Модель без поддержки инструментов отвечает текстом или ошибкой. */
+    private suspend fun callsTools(model: ModelSettings, apiKey: String?): Boolean = try {
+        val probe = LlmRequest(
+            model.copy(maxOutputTokens = 256),
+            apiKey,
+            listOf(ChatMessage(ChatRole.USER, "What time is it in UTC? Use the tool.")),
+            tools = listOf(LlmTool("current_time", "Returns the current time", listOf(LlmToolParam("timezone", "Time zone, for example UTC")))),
+        )
+        var called = false
+        withTimeout(60_000) {
+            chatStream(probe).collect { if (it is LlmEvent.ToolCalls) called = it.calls.any { c -> c.name == "current_time" } }
+        }
+        called
+    } catch (e: CancellationException) {
+        if (e is kotlinx.coroutines.TimeoutCancellationException) false else throw e
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun toSpecification(tool: LlmTool): ToolSpecification {
+        val schema = JsonObjectSchema.builder()
+        for (p in tool.params) {
+            when (p.type) {
+                LlmToolParam.Type.STRING -> schema.addStringProperty(p.name, p.description)
+                LlmToolParam.Type.INTEGER -> schema.addIntegerProperty(p.name, p.description)
+                LlmToolParam.Type.BOOLEAN -> schema.addBooleanProperty(p.name, p.description)
+            }
+        }
+        schema.required(tool.params.filter { it.required }.map { it.name })
+        return ToolSpecification.builder().name(tool.name).description(tool.description).parameters(schema.build()).build()
+    }
+
+    private fun toLcRequest(call: LlmToolCall): ToolExecutionRequest =
+        ToolExecutionRequest.builder().id(call.id).name(call.name).arguments(call.arguments).build()
+
     private fun toLcMessages(request: LlmRequest): List<LcMessage> = buildList {
         request.system?.takeIf { it.isNotBlank() }?.let { add(SystemMessage.from(it)) }
         for (m in request.messages) {
@@ -102,6 +168,20 @@ class LangChain4jGateway(
                 when (m.role) {
                     ChatRole.USER -> UserMessage.from(m.text)
                     ChatRole.ASSISTANT -> AiMessage.from(m.text)
+                }
+            )
+        }
+        for (step in request.steps) {
+            add(
+                when (step) {
+                    is LlmStep.User -> UserMessage.from(step.text)
+                    is LlmStep.ToolResult -> ToolExecutionResultMessage.from(step.call.id, step.call.name, step.text)
+                    is LlmStep.Assistant -> when {
+                        step.calls.isEmpty() -> AiMessage.from(step.text)
+                        // Пустой текст рядом с вызовами часть провайдеров отвергает
+                        step.text.isBlank() -> AiMessage.from(step.calls.map(::toLcRequest))
+                        else -> AiMessage.from(step.text, step.calls.map(::toLcRequest))
+                    }
                 }
             )
         }

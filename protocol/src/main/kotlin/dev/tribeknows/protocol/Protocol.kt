@@ -123,6 +123,8 @@ data class ProviderTestResponse(
     val ok: Boolean,
     val message: String,
     val latencyMs: Long? = null,
+    /** Умеет ли модель вызывать инструменты: без этого агент в чате работает через конвейер генерации. null — не проверялось. */
+    val toolCalling: Boolean? = null,
 )
 
 @Serializable
