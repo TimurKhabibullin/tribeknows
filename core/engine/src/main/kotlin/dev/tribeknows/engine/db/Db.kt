@@ -187,6 +187,23 @@ class Db(path: Path) : AutoCloseable {
             ALTER TABLE service ADD COLUMN keep_notes_in_git INTEGER NOT NULL DEFAULT 0;
             ALTER TABLE project ADD COLUMN local_only INTEGER NOT NULL DEFAULT 0
             """.trimIndent(),
+            // Этап 4: связи между сервисами (FR-5.1, FR-5.2)
+            """
+            CREATE TABLE service_link (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+                from_service TEXT NOT NULL REFERENCES service(id) ON DELETE CASCADE,
+                to_service TEXT NOT NULL REFERENCES service(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL,
+                detail TEXT NOT NULL,
+                status TEXT NOT NULL,
+                manual INTEGER NOT NULL DEFAULT 0,
+                evidence TEXT,
+                updated_at INTEGER NOT NULL,
+                UNIQUE (from_service, to_service, kind, detail)
+            );
+            CREATE INDEX service_link_project ON service_link(project_id)
+            """.trimIndent(),
         )
     }
 }

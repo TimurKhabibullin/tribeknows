@@ -159,7 +159,7 @@ class IndexingPanel(
                         is CoreEvent.ModelDownload -> downloadLabel.text = if (e.finished) ""
                         else "Загрузка модели эмбеддингов ${e.model}: ${e.doneBytes / 1_000_000} из ${e.totalBytes / 1_000_000} МБ (один раз)"
                         is CoreEvent.SourceChanged, is CoreEvent.SourceDeleted, is CoreEvent.RegistryChanged -> reloadTimer.restart()
-                        is CoreEvent.CodeIndexChanged, is CoreEvent.AnalysisFinished -> Unit
+                        is CoreEvent.CodeIndexChanged, is CoreEvent.AnalysisFinished, is CoreEvent.LinksChanged -> Unit
                     }
                 }
             }

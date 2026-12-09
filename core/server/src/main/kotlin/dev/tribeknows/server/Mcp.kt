@@ -66,13 +66,13 @@ fun tribeMcpServer(engine: Engine, version: String): Server {
     tool("list_projects", "Проекты и сервисы в базе знаний TribeKnows, с количеством документов.", schema()) { tools.listProjects() }
     tool(
         "list_services",
-        "Сервисы проекта TribeKnows: имя, папка, тип (репозиторий или модуль).",
+        "Сервисы проекта TribeKnows: имя, папка, тип (репозиторий или модуль) и связи между ними: HTTP-вызовы, топики, очереди, gRPC, общие библиотеки.",
         schema(props = mapOf("project" to str("Имя или идентификатор проекта; если не указан — по рабочему каталогу"), CWD)),
     ) { a -> tools.listServices(a) }
     tool(
         "search_knowledge",
         "Поиск фрагментов в базе знаний проекта: документация, регламенты, заметки сервиса и его код. Возвращает текст фрагментов и точные источники (файл и строка, страница, раздел). " +
-            "Область по умолчанию — сервис по рабочему каталогу и общие документы его проекта.",
+            "Область по умолчанию — сервис по рабочему каталогу, общие документы его проекта и связанные с ним сервисы (их фрагменты помечены именем сервиса).",
         schema(
             props = mapOf(
                 "query" to str("Что искать, своими словами или по точному идентификатору"),
@@ -220,7 +220,12 @@ class McpTools(private val engine: Engine) {
         val t = target(a)!!
         val services = engine.registry.services(t.project.id)
         if (services.isEmpty()) return "В проекте «${t.project.name}» нет сервисов."
-        return services.joinToString("\n") { "• «${it.name}» (id ${it.id}, ${it.kind.name.lowercase()}): ${it.rootPath}" }
+        val list = services.joinToString("\n") { "• «${it.name}» (id ${it.id}, ${it.kind.name.lowercase()}): ${it.rootPath}" }
+        val links = engine.links.links(t.project.id).filter { it.status != dev.tribeknows.protocol.LinkStatus.REJECTED }
+        if (links.isEmpty()) return list
+        return list + "\n\nСвязи:\n" + links.joinToString("\n") {
+            "• ${it.label()}" + if (it.status == dev.tribeknows.protocol.LinkStatus.PROPOSED) " — найдена в коде, не подтверждена" else ""
+        }
     }
 
     suspend fun search(a: JsonObject): String = withContext(Dispatchers.IO) {

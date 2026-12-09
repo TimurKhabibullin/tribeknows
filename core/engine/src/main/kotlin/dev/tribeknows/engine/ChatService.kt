@@ -83,7 +83,7 @@ class ChatService(
 
     private suspend fun FlowCollector<ChatEvent>.grounded(request: ChatRequest, model: ModelSettings, question: String, chatId: String?) {
         val search = this@ChatService.search ?: throw IllegalStateException("Поиск недоступен")
-        val scopes = search.scopesFor(request.projectId, request.serviceId)
+        val scopes = search.scopesFor(request.projectId, request.serviceId, serviceOnly = request.serviceOnly)
         val standalone = standaloneQuestion(request, model, question)
         val ide = request.ide
         val selection = ide?.selection?.takeIf { it.isNotBlank() }

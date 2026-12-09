@@ -29,8 +29,17 @@ fun <T : JComponent> T.shrinkable(minWidth: Int = 0): T = apply { minimumSize = 
 const val PANEL_MIN_WIDTH = 220
 
 /** Область в списках выбора: проект целиком или сервис. `scope == null` — без базы знаний. */
-data class ScopeItem(val scope: Scope?, val label: String, val projectId: String?) {
+data class ScopeItem(
+    val scope: Scope?,
+    val label: String,
+    val projectId: String?,
+    /** Для чата: только сам сервис и общие документы проекта, без связанных сервисов (FR-5.4). */
+    val serviceOnly: Boolean = false,
+) {
     override fun toString(): String = label
+
+    /** Ключ для запоминания выбора. */
+    fun key(): String = scope?.toString()?.let { if (serviceOnly) "$it:only" else it } ?: "none"
 
     companion object {
         val NONE = ScopeItem(null, "Без базы знаний — обычный диалог с моделью", null)
@@ -39,6 +48,23 @@ data class ScopeItem(val scope: Scope?, val label: String, val projectId: String
         fun all(client: CoreClient): List<ScopeItem> = client.projects().flatMap { p ->
             listOf(ScopeItem(Scope.project(p.id), "${p.name} — весь проект", p.id)) +
                 client.services(p.id).map { s -> ScopeItem(Scope.service(s.id), "${p.name} › ${s.name}", p.id) }
+        }
+
+        /**
+         * Области для чата (FR-5.3, FR-5.4): весь проект; сервис вместе со связанными сервисами;
+         * если у сервиса есть связи — ещё и он один, без них.
+         */
+        fun forChat(client: CoreClient): List<ScopeItem> = client.projects().flatMap { p ->
+            val links = runCatching { client.links(p.id) }.getOrDefault(emptyList()).filter { it.status != dev.tribeknows.protocol.LinkStatus.REJECTED }
+            listOf(ScopeItem(Scope.project(p.id), "${p.name} — весь проект", p.id)) +
+                client.services(p.id).flatMap { s ->
+                    val linked = links.count { it.fromServiceId == s.id || it.toServiceId == s.id }
+                    if (linked == 0) listOf(ScopeItem(Scope.service(s.id), "${p.name} › ${s.name}", p.id))
+                    else listOf(
+                        ScopeItem(Scope.service(s.id), "${p.name} › ${s.name} и связанные сервисы", p.id),
+                        ScopeItem(Scope.service(s.id), "${p.name} › ${s.name} — только этот сервис", p.id, serviceOnly = true),
+                    )
+                }
         }
     }
 }

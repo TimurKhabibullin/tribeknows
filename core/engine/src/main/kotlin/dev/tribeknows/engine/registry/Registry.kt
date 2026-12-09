@@ -171,6 +171,17 @@ class Registry(private val db: Db, private val events: EventBus) {
             .getOrNull()
     }
 
+    /** Переписывает `.tribe/service.yaml`, если он есть: например, чтобы сохранить подтверждённые связи (FR-5.2). */
+    fun updateServiceYaml(service: Service, transform: (ServiceYaml) -> ServiceYaml): Boolean {
+        val root = Path.of(service.rootPath)
+        val current = readServiceYaml(root) ?: return false
+        val next = transform(current)
+        if (next == current) return true
+        return runCatching { writeServiceYaml(root, next) }
+            .onFailure { log.warn("Не удалось обновить service.yaml в {}: {}", root, it.message) }
+            .isSuccess
+    }
+
     private fun writeServiceYaml(root: Path, data: ServiceYaml) {
         val dir = root.resolve(".tribe")
         Files.createDirectories(dir)

@@ -14,6 +14,9 @@ import dev.tribeknows.protocol.CreateServiceRequest
 import dev.tribeknows.protocol.DiscoverRequest
 import dev.tribeknows.protocol.ErrorResponse
 import dev.tribeknows.protocol.KnowledgePaths
+import dev.tribeknows.protocol.LinkPaths
+import dev.tribeknows.protocol.CreateLinkRequest
+import dev.tribeknows.protocol.UpdateLinkRequest
 import dev.tribeknows.protocol.MoveSourceRequest
 import dev.tribeknows.protocol.QueueState
 import dev.tribeknows.protocol.RebuildRequest
@@ -186,6 +189,25 @@ fun Route.knowledgeRoutes(engine: Engine) {
         call.respond(withContext(Dispatchers.IO) { engine.registry.setLocalOnly(call.parameters["id"]!!, r.localOnly) })
     }
 
+    // ---------- Связи между сервисами ----------
+    get("${KnowledgePaths.PROJECTS}/{id}/links") {
+        val id = call.parameters["id"]!!
+        if (engine.registry.project(id) == null) call.notFound("Проект") else call.respond(withContext(Dispatchers.IO) { engine.links.links(id) })
+    }
+    post("${KnowledgePaths.PROJECTS}/{id}/links/discover") {
+        call.respond(withContext(Dispatchers.IO) { engine.links.discover(call.parameters["id"]!!) })
+    }
+    post(LinkPaths.LINKS) { call.respond(withContext(Dispatchers.IO) { engine.links.create(call.receive<CreateLinkRequest>()) }) }
+    patch("${LinkPaths.LINKS}/{id}") {
+        val r = call.receive<UpdateLinkRequest>()
+        val link = withContext(Dispatchers.IO) { engine.links.update(call.parameters["id"]!!, r) }
+        if (link == null) call.notFound("Связь") else call.respond(link)
+    }
+    delete("${LinkPaths.LINKS}/{id}") {
+        val removed = withContext(Dispatchers.IO) { engine.links.delete(call.parameters["id"]!!) }
+        if (removed == null) call.notFound("Связь") else call.respond(HttpStatusCode.NoContent)
+    }
+
     // ---------- Код ----------
     post(CodePaths.FILES_CHANGED) {
         val r = call.receive<FilesChangedRequest>()
@@ -204,7 +226,7 @@ fun Route.knowledgeRoutes(engine: Engine) {
     post(KnowledgePaths.SEARCH) {
         val r = call.receive<SearchRequest>()
         val result = withContext(Dispatchers.IO) {
-            engine.search.search(r.query, engine.search.scopesFor(r.projectId, r.serviceId, r.scopes), r.limit.coerceIn(1, 50))
+            engine.search.search(r.query, engine.search.scopesFor(r.projectId, r.serviceId, r.scopes, r.serviceOnly), r.limit.coerceIn(1, 50))
         }
         call.respond(SearchResponse(result.hits))
     }

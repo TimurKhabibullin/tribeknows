@@ -83,6 +83,8 @@ data class ServiceYaml(
     val project: String,
     val id: String? = null,
     val keepNotesInGit: Boolean = false,
+    /** Подтверждённые связи с другими сервисами проекта (FR-5.2). */
+    val links: List<YamlLink> = emptyList(),
 )
 
 @Serializable
@@ -214,6 +216,10 @@ sealed interface CoreEvent {
     @Serializable
     @SerialName("model_download")
     data class ModelDownload(val model: String, val doneBytes: Long, val totalBytes: Long, val finished: Boolean) : CoreEvent
+
+    @Serializable
+    @SerialName("links")
+    data class LinksChanged(val projectId: String) : CoreEvent
 }
 
 // ---------- Индексы ----------
@@ -277,6 +283,8 @@ data class SearchRequest(
     /** Явный список областей вместо вычисленного по проекту и сервису (FR-5.4). */
     val scopes: List<Scope> = emptyList(),
     val limit: Int = 10,
+    /** Только сам сервис и общие документы проекта, без связанных сервисов (FR-5.4). */
+    val serviceOnly: Boolean = false,
 )
 
 @Serializable

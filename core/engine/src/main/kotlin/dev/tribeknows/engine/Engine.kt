@@ -43,7 +43,8 @@ class Engine(
     val ingestion = Ingestion(paths, sources, registry, indexes, embeddings, events, scope)
     val fileStates = FileStateStore(db)
     val code = CodeIndexer(registry, fileStates, indexes, embeddings, events, sources, ingestion)
-    val search = SearchService(registry, indexes, embeddings)
+    val links = dev.tribeknows.engine.links.LinkService(db, registry, events, scope)
+    val search = SearchService(registry, indexes, embeddings, linked = links::linked)
     val chat = ChatService(settings, secrets, gateway, search, history, localOnly = ::isLocalOnly)
     val analyzer = ServiceAnalyzer(registry, settings, secrets, gateway, history, code, events, sources, ingestion)
     val codegen = dev.tribeknows.engine.generate.CodeGenService(registry, settings, secrets, gateway, history, search, ::isLocalOnly)
@@ -52,7 +53,11 @@ class Engine(
         paths.ensureDirs()
         ingestion.resumeUnfinished()
         if (autoIndexCode) {
-            registry.onServiceCreated = { code.sync(it.id) }
+            // Новый сервис: индекс кода и поиск связей с остальными сервисами проекта (FR-5.1)
+            registry.onServiceCreated = {
+                code.sync(it.id)
+                links.discoverLater(it.projectId)
+            }
             // Сверка с диском: правки, сделанные пока ядро не работало, доиндексируются
             registry.services().forEach { code.sync(it.id) }
         }

@@ -27,6 +27,10 @@ import dev.tribeknows.protocol.DiscoverRequest
 import dev.tribeknows.protocol.DiscoverResponse
 import dev.tribeknows.protocol.IndexInfo
 import dev.tribeknows.protocol.KnowledgePaths
+import dev.tribeknows.protocol.LinkPaths
+import dev.tribeknows.protocol.ServiceLink
+import dev.tribeknows.protocol.CreateLinkRequest
+import dev.tribeknows.protocol.UpdateLinkRequest
 import dev.tribeknows.protocol.MoveSourceRequest
 import dev.tribeknows.protocol.Project
 import dev.tribeknows.protocol.QueueState
@@ -170,6 +174,23 @@ class CoreClient(val descriptor: CoreDescriptor) {
         val body = send(get("${KnowledgePaths.SERVICES_RESOLVE}?path=${q(path)}", DEFAULT_TIMEOUT))
         return if (body.isBlank()) null else decode(Service.serializer(), body)
     }
+
+    // ---------- Связи между сервисами (FR-5.1, FR-5.2) ----------
+
+    fun links(projectId: String): List<ServiceLink> =
+        decode(ListSerializer(ServiceLink.serializer()), send(get(LinkPaths.project(projectId), DEFAULT_TIMEOUT)))
+
+    fun discoverLinks(projectId: String): List<ServiceLink> =
+        decode(ListSerializer(ServiceLink.serializer()), send(post(LinkPaths.discover(projectId), null, LONG_TIMEOUT)))
+
+    fun createLink(r: CreateLinkRequest): ServiceLink =
+        decode(ServiceLink.serializer(), send(post(LinkPaths.LINKS, encode(CreateLinkRequest.serializer(), r), DEFAULT_TIMEOUT)))
+
+    fun updateLink(id: String, r: UpdateLinkRequest): ServiceLink = decode(ServiceLink.serializer(), send(
+        request(LinkPaths.link(id), DEFAULT_TIMEOUT).method("PATCH", HttpRequest.BodyPublishers.ofString(encode(UpdateLinkRequest.serializer(), r))),
+    ))
+
+    fun deleteLink(id: String) { send(request(LinkPaths.link(id), DEFAULT_TIMEOUT).DELETE()) }
 
     fun sources(scope: Scope? = null): List<Source> {
         val query = when (scope?.kind) {

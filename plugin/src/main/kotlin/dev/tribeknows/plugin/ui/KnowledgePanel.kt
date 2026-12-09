@@ -40,6 +40,7 @@ import dev.tribeknows.protocol.AddSourcesResponse
 import dev.tribeknows.protocol.CodeIndexInfo
 import dev.tribeknows.protocol.NoteStatus
 import dev.tribeknows.protocol.CoreEvent
+import dev.tribeknows.protocol.LinkStatus
 import dev.tribeknows.protocol.Job
 import dev.tribeknows.protocol.JobState
 import dev.tribeknows.protocol.JobType
@@ -101,6 +102,20 @@ class KnowledgePanel(
                         icon = AllIcons.Nodes.Module
                         append(o.name)
                         append("  " + o.rootPath, SimpleTextAttributes.GRAYED_ATTRIBUTES)
+                    }
+                    is LinksNode -> {
+                        icon = AllIcons.Hierarchy.Supertypes
+                        append("Связи между сервисами")
+                        val proposed = o.links.count { it.status == LinkStatus.PROPOSED }
+                        val active = o.links.count { it.status != LinkStatus.REJECTED }
+                        append("  $active", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+                        if (proposed > 0) append("  · ждут проверки: $proposed", SimpleTextAttributes.LINK_ATTRIBUTES)
+                    }
+                    is LinkNode -> {
+                        icon = if (o.link.status == LinkStatus.CONFIRMED) AllIcons.Actions.Checked else AllIcons.Nodes.Related
+                        val attrs = if (o.link.status == LinkStatus.REJECTED) SimpleTextAttributes.GRAYED_ATTRIBUTES else SimpleTextAttributes.REGULAR_ATTRIBUTES
+                        append("${o.link.fromName} → ${o.link.toName}", attrs)
+                        append("  ${o.link.kind.title()}: ${o.link.detail}  · ${LinksDialog.status(o.link)}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
                     }
                     is NoteNode -> {
                         icon = AllIcons.FileTypes.Text
@@ -167,10 +182,11 @@ class KnowledgePanel(
             action("Новый проект", AllIcons.General.Add) { createProject() },
             action("Добавить сервис (папку репозитория или модули)", AllIcons.Nodes.Module) { addService() },
             action("Переименовать проект", AllIcons.Actions.Edit, { selectedProject() != null && selectedService() == null }) { renameProject() },
+            action("Связи между сервисами проекта…", AllIcons.Hierarchy.Supertypes, { selectedProject() != null }) { openLinks() },
             action("Анализ сервиса: заметки об архитектуре, стиле, тестах…", AllIcons.Actions.Lightning, { selectedService() != null }) {
                 selectedService()?.let { AnalyzeDialog.start(project, scope, it) }
             },
-            action("Удалить проект или сервис", AllIcons.General.Remove, { selectedProject() != null }) { deleteSelected() },
+            action("Удалить проект или сервис", AllIcons.General.Remove, { selectedProject() != null && !selectedLinksNode() }) { deleteSelected() },
             action("Обновить", AllIcons.Actions.Refresh) { reloadTree() },
         ), true).apply { targetComponent = tree }
 
@@ -209,7 +225,9 @@ class KnowledgePanel(
         tree.addTreeSelectionListener { reloadSources() }
         tree.addMouseListener(object : java.awt.event.MouseAdapter() {
             override fun mouseClicked(e: java.awt.event.MouseEvent) {
-                if (e.clickCount == 2) selectedNote()?.let { openNote(it) }
+                if (e.clickCount != 2) return
+                selectedNote()?.let { openNote(it) }
+                if (selectedLinksNode()) openLinks()
             }
         })
         PopupHandler.installPopupMenu(tree, DefaultActionGroup(
@@ -217,6 +235,7 @@ class KnowledgePanel(
             action("Сравнить с новой версией…", AllIcons.Actions.Diff, { selectedNote()?.note?.proposedPath != null }) {
                 selectedNote()?.let { n -> NoteReview.show(project, scope, n.serviceId, n.note) { reloadTree() } }
             },
+            action("Связи между сервисами…", AllIcons.Hierarchy.Supertypes, { selectedProject() != null }) { openLinks() },
             action("Анализ сервиса…", AllIcons.Actions.Lightning, { selectedService() != null }) {
                 selectedService()?.let { AnalyzeDialog.start(project, scope, it) }
             },
@@ -256,6 +275,7 @@ class KnowledgePanel(
                         is CoreEvent.SourceDeleted -> if (e.scope == selectedScope()) reloadTimer.restart()
                         is CoreEvent.CodeIndexChanged -> if (e.info.serviceId == selectedService()?.id) showCode(e.info)
                         is CoreEvent.AnalysisFinished -> analysisFinished(e.result)
+                        is CoreEvent.LinksChanged -> linksChanged(e.projectId)
                         is CoreEvent.JobChanged -> if (e.job.type == JobType.CODE_INDEX && e.job.scope == selectedScope()) showCodeJob(e.job)
                         else -> Unit
                     }
@@ -271,8 +291,10 @@ class KnowledgePanel(
         val projectDir = project.guessProjectDir()?.path
         scope.coreThen(project, "TribeKnows: база знаний", { c ->
             val own = projectDir?.let { runCatching { c.resolveService(it) }.getOrNull() }
-            own to c.projects().map { p -> p to c.services(p.id).map { s -> s to runCatching { c.notes(s.id) }.getOrDefault(emptyList()) } }
-        }) { (own, data) ->
+            val projects = c.projects()
+            val links = projects.associate { p -> p.id to runCatching { c.links(p.id) }.getOrDefault(emptyList()) }
+            Triple(own, projects.map { p -> p to c.services(p.id).map { s -> s to runCatching { c.notes(s.id) }.getOrDefault(emptyList()) } }, links)
+        }) { (own, data, links) ->
             showBanner(own, data.flatMap { it.second }.firstOrNull { it.first.id == own?.id }?.second.orEmpty())
             root.removeAllChildren()
             for ((p, services) in data) {
@@ -281,6 +303,12 @@ class KnowledgePanel(
                     val serviceNode = DefaultMutableTreeNode(s)
                     notes.forEach { serviceNode.add(DefaultMutableTreeNode(NoteNode(s.id, it))) }
                     node.add(serviceNode)
+                }
+                val projectLinks = links[p.id].orEmpty()
+                if (projectLinks.isNotEmpty()) {
+                    val linksNode = DefaultMutableTreeNode(LinksNode(p.id, projectLinks))
+                    projectLinks.forEach { linksNode.add(DefaultMutableTreeNode(LinkNode(it))) }
+                    node.add(linksNode)
                 }
                 root.add(node)
             }
@@ -332,7 +360,43 @@ class KnowledgePanel(
     private fun selectedNode(): Any? {
         val node = tree.lastSelectedPathComponent as? DefaultMutableTreeNode ?: return null
         val o = node.userObject
-        return if (o is NoteNode) (node.parent as? DefaultMutableTreeNode)?.userObject else o
+        return when (o) {
+            is NoteNode -> (node.parent as? DefaultMutableTreeNode)?.userObject
+            // Связи относятся к проекту: справа — его общие документы
+            is LinksNode -> (node.parent as? DefaultMutableTreeNode)?.userObject
+            is LinkNode -> ((node.parent as? DefaultMutableTreeNode)?.parent as? DefaultMutableTreeNode)?.userObject
+            else -> o
+        }
+    }
+
+    private fun selectedLinksNode(): Boolean = (tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject.let { it is LinksNode || it is LinkNode }
+
+    private fun openLinks() {
+        val p = selectedProject() ?: return
+        LinksDialog(project, scope, p.id, p.name).show()
+    }
+
+    /** Сколько предложенных связей уже показано в уведомлении: повторно о тех же не сообщаем. */
+    private val announcedLinks = HashMap<String, Int>()
+
+    /** Новые найденные связи (FR-5.1): уведомление с переходом к проверке. */
+    private fun linksChanged(projectId: String) {
+        scope.coreThen(project, "TribeKnows: связи", { c -> c.projects().firstOrNull { it.id == projectId } to c.links(projectId) }) { (p, links) ->
+            reloadTree()
+            p ?: return@coreThen
+            val proposed = links.count { it.status == LinkStatus.PROPOSED }
+            val before = announcedLinks.put(projectId, proposed) ?: 0
+            if (proposed <= before) return@coreThen
+            val notification = com.intellij.notification.Notification(
+                "TribeKnows", "Найдены связи между сервисами",
+                "В проекте «${p.name}» ждут проверки: $proposed. Подтверждённые связи расширяют поиск по вопросам о сервисе.",
+                com.intellij.notification.NotificationType.INFORMATION,
+            )
+            notification.addAction(com.intellij.notification.NotificationAction.createSimpleExpiring("Проверить связи") {
+                LinksDialog(project, scope, p.id, p.name).show()
+            })
+            com.intellij.notification.Notifications.Bus.notify(notification, project)
+        }
     }
 
     private fun selectedNote(): NoteNode? = (tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? NoteNode
@@ -374,10 +438,14 @@ class KnowledgePanel(
 
     private fun selectedService(): Service? = selectedNode() as? Service
 
-    private fun selectedProject(): TribeProject? = when (val o = selectedNode()) {
-        is TribeProject -> o
-        is Service -> ((tree.selectionPath?.parentPath?.lastPathComponent as? DefaultMutableTreeNode)?.userObject as? TribeProject)
-        else -> null
+    /** Проект выбранного узла: ближайший предок-проект (для сервиса, заметки, связи). */
+    private fun selectedProject(): TribeProject? {
+        var node = tree.lastSelectedPathComponent as? DefaultMutableTreeNode
+        while (node != null) {
+            (node.userObject as? TribeProject)?.let { return it }
+            node = node.parent as? DefaultMutableTreeNode
+        }
+        return null
     }
 
     private fun selectedScope(): Scope? = when (val o = selectedNode()) {
@@ -646,4 +714,8 @@ class KnowledgePanel(
 }
 
 /** Заметка сервиса в дереве. */
+private data class LinksNode(val projectId: String, val links: List<dev.tribeknows.protocol.ServiceLink>)
+
+private data class LinkNode(val link: dev.tribeknows.protocol.ServiceLink)
+
 private data class NoteNode(val serviceId: String, val note: dev.tribeknows.protocol.NoteInfo)

@@ -137,7 +137,7 @@ class ChatPanel(
         reloadScopes()
         scope.launch {
             TribeCoreService.getInstance().events.collect { e ->
-                if (e is CoreEvent.RegistryChanged) withContext(Dispatchers.EDT) { reloadScopes() }
+                if (e is CoreEvent.RegistryChanged || e is CoreEvent.LinksChanged) withContext(Dispatchers.EDT) { reloadScopes() }
             }
         }
     }
@@ -147,7 +147,7 @@ class ChatPanel(
     private fun scopeKey() = "tribeknows.chat.scope"
 
     private fun remember(item: ScopeItem) {
-        PropertiesComponent.getInstance(project).setValue(scopeKey(), item.scope?.toString() ?: "none")
+        PropertiesComponent.getInstance(project).setValue(scopeKey(), item.key())
     }
 
     /** Сервис открытого проекта IDE в реестре; `null` — проект ещё не добавлен в базу знаний. */
@@ -162,15 +162,15 @@ class ChatPanel(
         val filePath = FileEditorManager.getInstance(project).selectedFiles.firstOrNull()?.path
         val projectPath = project.guessProjectDir()?.path
         scope.coreThen(project, "TribeKnows: области", { c ->
-            val items = listOf(ScopeItem.NONE) + ScopeItem.all(c)
+            val items = listOf(ScopeItem.NONE) + ScopeItem.forChat(c)
             fun resolve(path: String?) = path?.let { runCatching { c.resolveService(it) }.getOrNull() }
             Triple(items, resolve(filePath) ?: resolve(projectPath), resolve(projectPath))
         }) { (items, resolved, ofProject) ->
             projectService = ofProject
             val saved = PropertiesComponent.getInstance(project).getValue(scopeKey())
-            val byFile = items.firstOrNull { resolved != null && it.scope?.kind == ScopeKind.SERVICE && it.scope.id == resolved.id }
+            val byFile = items.firstOrNull { resolved != null && it.scope?.kind == ScopeKind.SERVICE && it.scope.id == resolved.id && !it.serviceOnly }
             val pick = if (saved != null) {
-                items.firstOrNull { saved == "none" && it.scope == null || it.scope?.toString() == saved } ?: byFile ?: ScopeItem.NONE
+                items.firstOrNull { it.key() == saved } ?: items.firstOrNull { it.scope?.toString() == saved.removeSuffix(":only") } ?: byFile ?: ScopeItem.NONE
             } else byFile ?: ScopeItem.NONE
             loadingScopes = true
             try {
@@ -268,7 +268,7 @@ class ChatPanel(
                     val resolved = runCatching { runInterruptible(Dispatchers.IO) { client.resolveService(ide.filePath) } }.getOrNull()
                     if (resolved != null && item.scope?.id != resolved.id) {
                         withContext(Dispatchers.EDT) {
-                            val found = (0 until scopeBox.itemCount).map { scopeBox.getItemAt(it) }.firstOrNull { it.scope?.id == resolved.id }
+                            val found = (0 until scopeBox.itemCount).map { scopeBox.getItemAt(it) }.firstOrNull { it.scope?.id == resolved.id && !it.serviceOnly }
                             if (found != null) {
                                 loadingScopes = true
                                 try { scopeBox.selectedItem = found } finally { loadingScopes = false }
@@ -281,6 +281,7 @@ class ChatPanel(
                     messages = history.toList(),
                     projectId = target.projectId,
                     serviceId = target.scope?.takeIf { it.kind == ScopeKind.SERVICE }?.id,
+                    serviceOnly = target.serviceOnly,
                     chatId = chatId,
                     ide = ide,
                 )

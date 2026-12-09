@@ -16,3 +16,4 @@ Measurements were taken on a MacBook Pro (Apple Silicon, M1 Pro, 16 GB, Java 21)
 | [0008](0008-code-index.md) | Code index: chunking, exclusions, updates | 14k lines in 19 s; Kotlin parse errors stay local |
 | [0009](0009-service-analysis.md) | Service analysis and notes | Facts without a model, parts sized for the context, link checks, a hash against overwriting edits |
 | [0010](0010-code-generation.md) | Code generation | The core builds the context; test and CRUD plans without a model; whole files; checks and a "Fix" round |
+| [0011](0011-service-links.md) | Links between services | Extractors without a model, proposed → confirmed, confirmed links in `service.yaml`, linked services in search with weight 0.8 |

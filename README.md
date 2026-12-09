@@ -45,6 +45,7 @@ Every team has knowledge that lives in a wiki page nobody can find, a PDF from o
 - Upload PDF, DOC/DOCX, HTML, MHTML, Safari `.webarchive`, Markdown and TXT — through a dialog, by drag and drop, or from the project view context menu. Headings, tables and page numbers survive parsing.
 - Knowledge is organised in projects and services. A service is a repository or a Gradle/Maven module; modules are detected automatically, and a service with `.tribe/service.yaml` is picked up when the project opens.
 - Hybrid search: vectors plus BM25 with Russian and English morphology, so both "how do refunds work" and `X-User-Id` find the right place.
+- **Links between services** are found in code and configuration — Feign, WebClient and RestClient addresses, Kafka topics, RabbitMQ queues, gRPC, OpenAPI specs, shared libraries. You confirm them once; a question about a service then also searches the services it talks to, and their fragments are labelled with the service name.
 
 **Code awareness**
 - The service's Java and Kotlin code is indexed by class and method, with configuration, build files and migrations. `.gitignore` and `.tribeignore` are respected; secrets are skipped; changed files are reindexed in the background.
@@ -114,6 +115,7 @@ Every design choice was measured on a MacBook Pro M1 Pro with 16 GB and no GPU.
 | Indexing the TribeKnows code base, 14k lines | **18.6 s** | [ADR 0008](docs/adr/0008-code-index.md) |
 | Code search, right file in the top 10 | 1.00 on TribeKnows, 0.78 on Spring PetClinic | [ADR 0008](docs/adr/0008-code-index.md) |
 | Notes for a PetClinic service on `gemma3:4b` | 264 s, 56 links, 0 broken | [ADR 0009](docs/adr/0009-service-analysis.md) |
+| Links between the 8 PetClinic microservices, no configuration | 13 found, 0 false | [ADR 0011](docs/adr/0011-service-links.md) |
 | Generated tests that compile, 10 PetClinic classes | 0 of 10 on `gemma3:4b`, 5 of 10 on `qwen2.5-coder:7b` after one "Fix" round | [ADR 0010](docs/adr/0010-code-generation.md) |
 
 Some findings were surprising. Plain rank fusion made hybrid search *worse* than vectors alone until BM25 was weighted by how many query words actually matched. Describing the symbol kind in words ("an entity, a database table") hurt code search because all entities started to look alike. Small local models write plausible tests that call methods the project does not have — which is why generation now checks every call against the project's real API.
@@ -233,7 +235,7 @@ The plugin depends only on `protocol` and talks to the core over HTTP; `engine` 
 - [x] **Stage 1** — documents, hybrid search, answers with links, MCP
 - [x] **Stage 2** — code index, service analysis and notes, IDE context, local-only mode
 - [ ] **Stage 3** — code generation: tests, CRUD, free-form, diff and checks *(in progress: quality on local models)*
-- [ ] **Stage 4** — links between services, search across linked services, per-project settings, reliability, English UI
+- [ ] **Stage 4** — links between services and search across them *(done)*; per-project settings, reliability, English UI
 
 ## Documentation
 

@@ -34,17 +34,28 @@ class SearchService(
     private val embeddings: EmbeddingService,
     /** Вес полнотекстового списка в объединении рангов относительно векторного. */
     private val textWeight: Double = TEXT_WEIGHT,
+    /** Связанные сервисы и лучший статус связи с ними (FR-5.3). */
+    private val linked: (serviceId: String) -> List<Pair<dev.tribeknows.protocol.Service, dev.tribeknows.protocol.LinkStatus>> = { emptyList() },
 ) {
     private val log = LoggerFactory.getLogger(SearchService::class.java)
 
-    fun scopesFor(projectId: String?, serviceId: String?, explicit: List<Scope> = emptyList()): List<WeightedScope> {
+    /**
+     * Области поиска (FR-5.3, FR-5.4). Для сервиса — он сам, общие документы проекта и связанные сервисы
+     * с меньшим весом (подтверждённые связи весомее предложенных); [serviceOnly] — без связанных.
+     * Для проекта — всё сразу.
+     */
+    fun scopesFor(projectId: String?, serviceId: String?, explicit: List<Scope> = emptyList(), serviceOnly: Boolean = false): List<WeightedScope> {
         if (explicit.isNotEmpty()) return explicit.map { WeightedScope(it, if (it.kind == ScopeKind.SERVICE) 1.0 else PROJECT_WEIGHT, serviceName(it)) }
         if (serviceId != null) {
             val service = registry.service(serviceId) ?: throw RegistryException("Сервис не найден")
-            return listOf(
+            val own = listOf(
                 WeightedScope(Scope.service(service.id), 1.0, service.name),
                 WeightedScope(Scope.project(service.projectId), PROJECT_WEIGHT),
             )
+            if (serviceOnly) return own
+            return own + linked(service.id).sortedBy { it.first.name.lowercase() }.map { (s, status) ->
+                WeightedScope(Scope.service(s.id), if (status == dev.tribeknows.protocol.LinkStatus.CONFIRMED) LINKED_WEIGHT else PROPOSED_LINK_WEIGHT, s.name)
+            }
         }
         if (projectId != null) {
             registry.project(projectId) ?: throw RegistryException("Проект не найден")
@@ -172,6 +183,10 @@ class SearchService(
         const val CANDIDATES = 30
         const val MAX_PER_SOURCE = 2
         const val PROJECT_WEIGHT = 0.9
+        /** Связанный сервис (FR-5.3): ниже своего и общих документов проекта. */
+        const val LINKED_WEIGHT = 0.8
+        /** Связь найдена в коде, но пользователь её ещё не подтвердил. */
+        const val PROPOSED_LINK_WEIGHT = 0.7
         /** Подобран на стенде eval: лучший компромисс для e5-small и e5-base (docs/adr/0007). */
         const val TEXT_WEIGHT = 0.5
     }
