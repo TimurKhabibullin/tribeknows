@@ -6,6 +6,7 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
@@ -106,7 +107,10 @@ class LinksDialog(
     private fun selected(): List<ServiceLink> = table.selectedObjects.toList()
 
     private fun reload(then: () -> Unit = {}) {
-        scope.coreThen(project, "TribeKnows: связи", { c -> c.services(projectId) to c.links(projectId) }) { (s, links) ->
+        // Первая загрузка идёт из init, когда диалог ещё не показан и модальность вызывающего места —
+        // немодальная: такой ответ ждал бы закрытия диалога. Обработчик трогает только сам диалог,
+        // поэтому доставляется при любой модальности
+        scope.coreThen(project, "TribeKnows: связи", { c -> c.services(projectId) to c.links(projectId) }, ModalityState.any()) { (s, links) ->
             services = s
             show(links)
             then()
@@ -121,7 +125,7 @@ class LinksDialog(
     }
 
     private fun discover() {
-        scope.coreThen(project, "TribeKnows: поиск связей", { it.discoverLinks(projectId) }) { show(it) }
+        scope.coreThen(project, "TribeKnows: поиск связей", { it.discoverLinks(projectId) }, ModalityState.any()) { show(it) }
     }
 
     private fun setStatus(status: LinkStatus) {

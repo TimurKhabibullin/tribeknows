@@ -84,11 +84,11 @@ fun <T> CoroutineScope.coreThen(
     project: Project?,
     title: String,
     request: (CoreClient) -> T,
+    // По умолчанию ответ доставляется с модальностью вызывающего места: из модального диалога — пока он открыт,
+    // иначе обработчик ждал бы закрытия диалога. Диалог, который загружает данные ещё до показа, передаёт any()
+    modality: com.intellij.openapi.application.ModalityState = com.intellij.openapi.application.ModalityState.current(),
     onResult: (T) -> Unit,
 ): Job {
-    // Ответ доставляется с модальностью вызывающего места: из модального диалога — пока он открыт,
-    // иначе обработчик ждал бы закрытия диалога
-    val modality = com.intellij.openapi.application.ModalityState.current()
     return launch { coreCall(project, title, request, onResult, modality) }
 }
 
