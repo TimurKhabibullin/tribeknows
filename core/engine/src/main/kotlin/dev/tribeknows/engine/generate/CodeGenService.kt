@@ -86,6 +86,7 @@ class CodeGenService(
                 GenerationKind.CRUD -> crud(request, scan, ctx, budget)
                 GenerationKind.FREE -> free(request, scan, ctx, budget, model, service, usage)
                 GenerationKind.FIX -> fix(request, scan, ctx, budget)
+                GenerationKind.AGENT -> throw IllegalArgumentException("Изменения агента создаются в чате, а не генерацией")
             }
             val id = Db.newId()
             emit(GenerateEvent.Started(id, prepared.title))

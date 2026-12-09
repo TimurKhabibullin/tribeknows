@@ -228,6 +228,7 @@ The plugin depends only on `protocol` and talks to the core over HTTP; `engine` 
 | `./gradlew :eval:analyzeBench --args="<service> ollama:gemma3:4b"` | Service analysis: time, tokens, links |
 | `./gradlew :eval:genEval --args="<maven project> <classes.txt> <provider:model> [JAVA_HOME]"` | Share of generated tests that compile and pass |
 | `./gradlew :eval:intentEval --args="[provider:model …]"` | Question or request to change code: rules alone and with a model |
+| `./gradlew :eval:agentBench --args="<service> <request> <provider:model>"` | One request to the agent on a real model: tool calls, answer, change set |
 
 `testdata/fetch-external.sh` clones Spring PetClinic Microservices at a pinned commit for the code benches.
 

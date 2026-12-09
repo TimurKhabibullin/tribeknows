@@ -49,6 +49,9 @@ class Engine(
     val analyzer = ServiceAnalyzer(registry, settings, secrets, gateway, history, code, events, sources, ingestion)
     val codegen = dev.tribeknows.engine.generate.CodeGenService(registry, settings, secrets, gateway, history, search, ::isLocalOnly)
 
+    /** Чат с агентом: вопрос — [chat], просьба изменить код — агент (FR-11). */
+    val agent = dev.tribeknows.engine.agent.AgentService(registry, settings, secrets, gateway, chat, search, history, links::linked, ::isLocalOnly)
+
     init {
         paths.ensureDirs()
         ingestion.resumeUnfinished()

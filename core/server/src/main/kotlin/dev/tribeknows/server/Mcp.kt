@@ -336,7 +336,7 @@ class McpTools(private val engine: Engine) {
         return buildString {
             append("${set.title}. Файлы ниже не записаны на диск — примените их сами.\n")
             set.files.forEach { f ->
-                append("\n### ${f.absolutePath} (${if (f.action == dev.tribeknows.protocol.FileAction.CREATE) "новый" else "изменить"}): ${f.purpose}\n")
+                append("\n### ${f.absolutePath} (${when (f.action) { dev.tribeknows.protocol.FileAction.CREATE -> "новый"; dev.tribeknows.protocol.FileAction.MODIFY -> "изменить"; dev.tribeknows.protocol.FileAction.DELETE -> "удалить" }}): ${f.purpose}\n")
                 f.problems.forEach { append("Внимание: ").append(it).append('\n') }
                 append("```\n").append(f.content.trimEnd()).append("\n```\n")
             }

@@ -146,7 +146,17 @@ data class ChatRequest(
     val chatId: String? = null,
     /** Контекст из редактора (FR-6.4): файл, выделение, символ под курсором. */
     val ide: IdeContext? = null,
+    /**
+     * Вопрос или просьба изменить код (FR-11.1). По умолчанию — вопрос: так работают клиенты,
+     * которые не знают об агенте, и MCP. [ChatMode.AUTO] — решает ядро и сообщает решение событием [ChatEvent.Mode].
+     */
+    val mode: ChatMode = ChatMode.QUESTION,
+    /** Предыдущий набор изменений агента в этом диалоге: следующая просьба продолжает его (FR-11.3). */
+    val changeSet: ChangeSet? = null,
 )
+
+@Serializable
+enum class ChatMode { AUTO, QUESTION, CHANGE }
 
 /** Что открыто в редакторе в момент вопроса. */
 @Serializable
@@ -198,6 +208,26 @@ sealed interface ChatEvent {
     @Serializable
     @SerialName("error")
     data class Error(val message: String) : ChatEvent
+
+    /** Как ядро поняло сообщение в режиме [ChatMode.AUTO]: [mode] — QUESTION или CHANGE. */
+    @Serializable
+    @SerialName("mode")
+    data class Mode(val mode: ChatMode, val byModel: Boolean) : ChatEvent
+
+    /** Агент вызывает инструмент (FR-11.5). [summary] — коротко, что именно: «read_file src/A.java». */
+    @Serializable
+    @SerialName("tool_call")
+    data class ToolCall(val id: String, val tool: String, val summary: String) : ChatEvent
+
+    /** Результат вызова: [summary] — первая строка результата или ошибки. */
+    @Serializable
+    @SerialName("tool_result")
+    data class ToolResult(val id: String, val ok: Boolean, val summary: String) : ChatEvent
+
+    /** Набор изменений агента: на диск не записан, применяет пользователь (FR-11.3). */
+    @Serializable
+    @SerialName("changes")
+    data class Changes(val changeSet: ChangeSet) : ChatEvent
 }
 
 @Serializable

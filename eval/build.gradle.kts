@@ -69,3 +69,11 @@ tasks.register<JavaExec>("intentEval") {
     mainClass.set("dev.tribeknows.eval.IntentEvalKt")
     workingDir = rootProject.projectDir
 }
+
+// Одна просьба агенту на настоящей модели: ./gradlew :eval:agentBench --args="<папка> <просьба> ollama:qwen2.5-coder:7b"
+tasks.register<JavaExec>("agentBench") {
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dev.tribeknows.eval.AgentBenchKt")
+    jvmArgs("-Xmx3g")
+    workingDir = rootProject.projectDir
+}

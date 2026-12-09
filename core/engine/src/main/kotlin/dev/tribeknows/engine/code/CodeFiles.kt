@@ -103,24 +103,37 @@ object CodeFiles {
         val relative = relPath.toString().replace('\\', '/')
         if (relative.isEmpty() || relative.startsWith("..")) return null
         if (!Files.isRegularFile(file)) return null
+        if (relative.split('/').first() == NOTES_DIR) return noteFile(root, file, relative)
+        if (isIgnored(root, relative, nestedIsIgnored = true)) return null
+        return toCodeFile(file, relative)
+    }
+
+    /**
+     * Исключён ли путь от корня сервиса правилами обхода: каталоги сборки и служебные, `.gitignore`, `.tribeignore`.
+     * Расширение и размер не проверяются — это для агента, который читает и файлы без грамматики.
+     * [nestedIsIgnored] — файлы вложенного модуля со своим `.tribe/service.yaml` принадлежат ему.
+     */
+    fun isIgnored(root: Path, relative: String, nestedIsIgnored: Boolean = false): Boolean {
         val parts = relative.split('/')
-        if (parts.first() == NOTES_DIR) return noteFile(root, file, relative)
-        if (parts.dropLast(1).any { it in SKIP_DIRS }) return null
+        if (parts.dropLast(1).any { it in SKIP_DIRS }) return true
         var rules = initialRules(root)
         var dir = root
         for ((i, part) in parts.withIndex()) {
             val rel = parts.take(i + 1).joinToString("/")
             val isLast = i == parts.lastIndex
-            if (rules.isIgnored(rel, isDirectory = !isLast)) return null
+            if (rules.isIgnored(rel, isDirectory = !isLast)) return true
             if (!isLast) {
                 dir = dir.resolve(part)
                 // Вложенный модуль со своим `.tribe/service.yaml` — отдельный сервис
-                if (Files.isRegularFile(dir.resolve(NOTES_DIR).resolve("service.yaml"))) return null
+                if (nestedIsIgnored && Files.isRegularFile(dir.resolve(NOTES_DIR).resolve("service.yaml"))) return true
                 rules = rules.withFile(rel, dir.resolve(".gitignore")).withFile(rel, dir.resolve(".tribeignore"))
             }
         }
-        return toCodeFile(file, relative)
+        return false
     }
+
+    /** Служебный каталог, в который агент не пишет и не заглядывает: сборка, VCS, настройки IDE. */
+    fun isSkippedDir(name: String) = name in SKIP_DIRS
 
     private fun initialRules(root: Path): IgnoreRules {
         var rules = IgnoreRules.EMPTY

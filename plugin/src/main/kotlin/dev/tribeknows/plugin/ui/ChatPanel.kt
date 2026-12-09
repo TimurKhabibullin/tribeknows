@@ -304,6 +304,8 @@ class ChatPanel(
                                 }
                                 is ChatEvent.Error -> failure = event.message
                                 is ChatEvent.Done -> Unit
+                                // Чат пока шлёт только вопросы (режим по умолчанию); агент в окне чата — задача 5.6
+                                is ChatEvent.Mode, is ChatEvent.ToolCall, is ChatEvent.ToolResult, is ChatEvent.Changes -> Unit
                             }
                         }
                     }

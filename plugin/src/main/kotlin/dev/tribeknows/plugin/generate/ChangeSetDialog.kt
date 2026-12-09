@@ -68,7 +68,7 @@ class ChangeSetDialog(private val project: Project, private val set: ChangeSet) 
     }
 
     private fun label(f: FileChange) = buildString {
-        append(if (f.action == FileAction.CREATE) "+ " else "~ ")
+        append(when (f.action) { FileAction.CREATE -> "+ "; FileAction.MODIFY -> "~ "; FileAction.DELETE -> "− " })
         append(f.path.substringAfterLast('/'))
         if (f.problems.isNotEmpty()) append("  ⚠ ").append(f.problems.size)
     }
@@ -90,9 +90,9 @@ class ChangeSetDialog(private val project: Project, private val set: ChangeSet) 
             SimpleDiffRequest(
                 f.path,
                 if (current != null) factory.create(project, current, type) else factory.createEmpty(),
-                factory.create(project, f.content, type),
+                if (f.action == FileAction.DELETE) factory.createEmpty() else factory.create(project, f.content, type),
                 if (current != null) "Сейчас" else "Файла ещё нет",
-                "Сгенерировано: ${f.purpose}",
+                if (f.action == FileAction.DELETE) "Файл будет удалён" else "Сгенерировано: ${f.purpose}",
             ),
         )
         problems.text = if (f.problems.isEmpty()) "" else "Предварительная проверка:\n" + f.problems.joinToString("\n") { "• $it" }

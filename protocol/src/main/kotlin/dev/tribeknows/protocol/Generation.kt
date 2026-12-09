@@ -8,9 +8,9 @@ object GenerationPaths {
     const val GENERATE = "${ApiPaths.BASE}/generate"
 }
 
-/** Сценарии FR-7.1 и доработка по найденным проблемам (FR-7.6). */
+/** Сценарии FR-7.1, доработка по найденным проблемам (FR-7.6) и изменения агента в чате (FR-11.3). */
 @Serializable
-enum class GenerationKind { TESTS, CRUD, FREE, FIX }
+enum class GenerationKind { TESTS, CRUD, FREE, FIX, AGENT }
 
 @Serializable
 data class GenerateRequest(
@@ -31,7 +31,8 @@ data class GenerateRequest(
 )
 
 @Serializable
-enum class FileAction { CREATE, MODIFY }
+/** [DELETE] предлагает только агент: файл удаляется, [FileChange.content] пуст. */
+enum class FileAction { CREATE, MODIFY, DELETE }
 
 @Serializable
 data class PlannedFile(

@@ -154,7 +154,7 @@ fun Application.tribeModule(ctx: ApiContext) {
             call.respondBytesWriter(contentType = ContentType.Text.EventStream) {
                 ctx.activity.track {
                     // Клиент отключился — запись бросит исключение, и запрос к модели отменится
-                    ctx.chat.chat(request).collect { event ->
+                    ctx.engine.agent.chat(request).collect { event ->
                         writeStringUtf8("data: ${TribeJson.encodeToString(ChatEvent.serializer(), event)}\n\n")
                         flush()
                     }

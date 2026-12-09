@@ -14,6 +14,7 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiDocumentManager
@@ -47,6 +48,11 @@ object ChangeSetApplier {
                 .run<Throwable> {
                     for (f in files) {
                         val path = Path.of(f.absolutePath)
+                        if (f.action == FileAction.DELETE) {
+                            // Удаление тоже отменяется общим Undo команды
+                            LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path)?.delete(this)
+                            continue
+                        }
                         val dir = VfsUtil.createDirectoryIfMissing(path.parent.toString())
                             ?: throw IllegalStateException("Не удалось создать папку ${path.parent}")
                         val name = path.fileName.toString()
@@ -68,7 +74,7 @@ object ChangeSetApplier {
         }
         // Анализатор IDE проверяет только открытые файлы: открываем все применённые, первый — на переднем плане
         written.reversed().forEachIndexed { i, vf -> FileEditorManager.getInstance(project).openFile(vf, i == written.lastIndex) }
-        check(project, set, files.map { it.path }, written)
+        check(project, set, files.filter { it.action != FileAction.DELETE }.map { it.path }, written)
     }
 
     /** Ждёт окончания анализа применённых файлов и собирает ошибки; есть ошибки — предлагает «Исправить». */

@@ -237,7 +237,7 @@ The chat gets a second mode: besides answering questions it carries out requests
 
 Estimates are in working days of one full-time developer; for evening work multiply by about three. About 62 days in total.
 
-**Progress (2026-12-09).** Stages 0–3 are done; stage 4 — tasks 4.1–4.3. Stage 5, the agent, is in progress: 5.1 and 5.2 are done ([ADR 0012](adr/0012-agent.md)); 4.4–4.7 follow it.
+**Progress (2026-12-09).** Stages 0–3 are done; stage 4 — tasks 4.1–4.3. Stage 5, the agent, is in progress: 5.1–5.5 are done ([ADR 0012](adr/0012-agent.md)); 4.4–4.7 follow it.
 
 ### Stage 0. Skeleton and risk checks (6 days)
 
