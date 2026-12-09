@@ -45,7 +45,8 @@ Every team has knowledge that lives in a wiki page nobody can find, a PDF from o
 - Upload PDF, DOC/DOCX, HTML, MHTML, Safari `.webarchive`, Markdown and TXT — through a dialog, by drag and drop, or from the project view context menu. Headings, tables and page numbers survive parsing.
 - Knowledge is organised in projects and services. A service is a repository or a Gradle/Maven module; modules are detected automatically, and a service with `.tribe/service.yaml` is picked up when the project opens.
 - Hybrid search: vectors plus BM25 with Russian and English morphology, so both "how do refunds work" and `X-User-Id` find the right place.
-- **Links between services** are found in code and configuration — Feign, WebClient and RestClient addresses, Kafka topics, RabbitMQ queues, gRPC, OpenAPI specs, shared libraries. You confirm them once; a question about a service then also searches the services it talks to, and their fragments are labelled with the service name.
+- **Links between services** are found in code and configuration — Feign, WebClient and RestClient addresses, Kafka topics, RabbitMQ queues, gRPC, OpenAPI specs, shared libraries. You confirm them once; a question about a service then also searches the services it talks to, and their fragments are labelled with the service name. Confirmed links are saved in the service's `.tribe/service.yaml` and come back after a reinstall.
+- A repository that contains other services — a monorepo root next to its modules — indexes and analyses only its own files; each nested service keeps its own.
 
 **Code awareness**
 - The service's Java and Kotlin code is indexed by class and method, with configuration, build files and migrations. `.gitignore` and `.tribeignore` are respected; secrets are skipped; changed files are reindexed in the background.
@@ -53,7 +54,7 @@ Every team has knowledge that lives in a wiki page nobody can find, a PDF from o
 - **Service analysis** writes seven Markdown notes to `.tribe/` — architecture, accepted approaches, code style, libraries, domain model, testing, integrations — with links to the code behind each statement. Links to files that do not exist are removed. Your manual edits are never overwritten: a new version is offered as a diff.
 
 **Code generation**
-- Tests for a class or method, CRUD layers for an entity (repository, DTO, mapper, service, controller, migration, tests — only the layers your project has), or free-form requests.
+- Tests for a class or method and CRUD layers for an entity (repository, DTO, mapper, service, controller, migration, tests — only the layers your project has) from the editor menu; free-form requests over MCP. Free-form requests move to the chat agent in stage 5.
 - The context is the project's own: its notes, the target class, signatures of the classes it uses, and samples of the same kind from the same service.
 - Imports and calls are checked against the project before you see the result. The change set opens as a diff; nothing touches the disk until you click Apply, and one Undo reverts everything. If the IDE finds errors after applying, one click sends them back to the model.
 
@@ -95,7 +96,7 @@ flowchart LR
 
 The plugin is a thin client: it stores no indexes and never calls a model directly. The core is a separate process that serves every IDE window, survives an IDE restart, and exits by itself after 15 minutes of idling. The same core serves external agents over MCP, so Claude Code gets the same answers as the chat window.
 
-The design is written down in the [requirements](docs/REQUIREMENTS.md), the [implementation plan](docs/PLAN.md) and ten [architecture decision records](docs/adr/).
+The design is written down in the [requirements](docs/REQUIREMENTS.md), the [implementation plan](docs/PLAN.md) and eleven [architecture decision records](docs/adr/).
 
 ## Measured, not guessed
 
@@ -116,7 +117,7 @@ Every design choice was measured on a MacBook Pro M1 Pro with 16 GB and no GPU.
 | Code search, right file in the top 10 | 1.00 on TribeKnows, 0.78 on Spring PetClinic | [ADR 0008](docs/adr/0008-code-index.md) |
 | Notes for a PetClinic service on `gemma3:4b` | 264 s, 56 links, 0 broken | [ADR 0009](docs/adr/0009-service-analysis.md) |
 | Links between the 8 PetClinic microservices, no configuration | 13 found, 0 false | [ADR 0011](docs/adr/0011-service-links.md) |
-| Generated tests that compile, 10 PetClinic classes | 0 of 10 on `gemma3:4b`, 5 of 10 on `qwen2.5-coder:7b` after one "Fix" round | [ADR 0010](docs/adr/0010-code-generation.md) |
+| Generated tests, 10 PetClinic classes | `qwen2.5-coder:7b`: 5 of 10 compile and 1 of 10 passes after one "Fix" round; `gemma3:4b`: 0 of 10 | [ADR 0010](docs/adr/0010-code-generation.md) |
 
 Some findings were surprising. Plain rank fusion made hybrid search *worse* than vectors alone until BM25 was weighted by how many query words actually matched. Describing the symbol kind in words ("an entity, a database table") hurt code search because all entities started to look alike. Small local models write plausible tests that call methods the project does not have — which is why generation now checks every call against the project's real API.
 
@@ -234,8 +235,9 @@ The plugin depends only on `protocol` and talks to the core over HTTP; `engine` 
 - [x] **Stage 0** — core process, plugin, providers, streaming chat, risk prototypes
 - [x] **Stage 1** — documents, hybrid search, answers with links, MCP
 - [x] **Stage 2** — code index, service analysis and notes, IDE context, local-only mode
-- [ ] **Stage 3** — code generation: tests, CRUD, free-form, diff and checks *(in progress: quality on local models)*
-- [ ] **Stage 4** — links between services and search across them *(done)*; per-project settings, reliability, English UI
+- [x] **Stage 3** — code generation: tests, CRUD, free-form, diff and checks. The pipeline works; on local models generated tests mostly do not pass yet
+- [ ] **Stage 4** — links between services and search across them *(done)*; per-project settings, reliability, English UI *(after stage 5)*
+- [ ] **Stage 5** — an agent in the chat *(next)*: it tells a question from a request to change code, reads the project and the knowledge base through tools, proposes a change set, and runs the service's build and tests in a copy of the project until they pass
 
 ## Documentation
 

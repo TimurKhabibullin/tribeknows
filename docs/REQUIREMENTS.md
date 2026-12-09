@@ -1,6 +1,6 @@
 # Requirements: an AI assistant for project knowledge and code generation
 
-Name: **TribeKnows** (short technical name `tribe`). Document version 0.3 (2026-11-13). The implementation plan is in [PLAN.md](PLAN.md).
+Name: **TribeKnows** (short technical name `tribe`). Document version 0.4 (2026-12-09). The implementation plan is in [PLAN.md](PLAN.md).
 
 ## 1. Goal
 
@@ -173,7 +173,7 @@ Indexes are derived data: they can always be deleted and rebuilt from sources an
 - **FR-7.1.** Scenarios of the first version:
   - tests for a class or method (unit and integration — whichever kind the project uses);
   - CRUD layers for an entity: only the layers the project has (repository, service, DTO, mapper, controller, Liquibase/Flyway migration, tests);
-  - a free-form generation request.
+  - a free-form generation request. In the IDE it is made in the chat (FR-11); over MCP — with `generate_code`.
 - **FR-7.2.** The model request includes the `guidelines.md`, `code-style.md` and `testing.md` notes, the relevant part of `domain-model.md`, and 2–3 of the most similar existing samples from the service's code (for example, a neighbouring controller and its test).
 - **FR-7.3.** The result is a change set across several files. The plugin shows it in the IDE's standard diff window; the user accepts or rejects each file or all at once.
 - **FR-7.4.** Files on disk are not changed without the user's confirmation.
@@ -216,6 +216,17 @@ Indexes are derived data: they can always be deleted and rebuilt from sources an
 - **FR-10.4.** Editor and context-menu actions: "Ask about selection", "Generate tests", "Generate CRUD for entity", "Add file to knowledge base".
 - **FR-10.5.** A core status indicator in the status bar: running, indexing, unavailable.
 
+### 4.11. Agent in the chat
+
+- **FR-11.1.** The chat recognises by itself whether a message is a question or a request to change code. The chosen mode is shown next to the answer, and one click repeats the message in the other mode.
+- **FR-11.2.** A request is carried out by an agent: the model works in a loop and calls tools — search in the knowledge base including linked services, service notes, reading a file, finding files by name and text, finding a symbol in the code index, proposing a change to a file.
+- **FR-11.3.** Proposed changes accumulate in a change set and are not written to the user's files; later tool calls already see them. The finished change set is shown in the chat and applied as in FR-7.3–FR-7.5.
+- **FR-11.4.** The agent checks its changes: the preliminary check from FR-7.6 after every edit, and the service's build and tests in a separate copy of the project, so the user's files stay untouched. Errors go back to the agent, which fixes them in further rounds. After applying, problems found by the IDE go back to the agent as well.
+- **FR-11.5.** Every tool call is visible in the chat. The user can stop the agent at any moment. A request has a limit of steps and tokens.
+- **FR-11.6.** Tools reach only the files of the project's services. Commands are limited to building and testing a service with its own Gradle or Maven wrapper; the first run in a session needs the user's permission.
+- **FR-11.7.** With a model that cannot call tools, a request goes through the generation pipeline of FR-7: plan and whole files, without running the build.
+- **FR-11.8.** "Generate tests" with a model that can call tools runs the generated test in the copy of the project and fixes it until it passes or the round limit is reached.
+
 ## 5. Non-functional requirements
 
 - **Performance.** Index search — under 1 s on a service of up to 300k lines of code. The streamed answer starts within 3 s with a cloud model. First indexing of a 100k-line service with local embeddings — under 10 minutes on a developer laptop, in the background, without blocking the IDE.
@@ -235,11 +246,12 @@ Indexes are derived data: they can always be deleted and rebuilt from sources an
 | 2. Code and analysis | Code index, service initialization, notes in `.tribe/`, protection of manual edits, incremental updates | All seven notes with code links created for a real Spring service; a manual edit survives re-analysis; a changed file is searchable without a full reindex |
 | 3. Generation | Tests, CRUD, free-form generation, diff with confirmation, IDE checks | A generated test compiles and uses the same base classes, mocks and naming as existing tests; CRUD repeats the layers and style of a neighbouring entity |
 | 4. Links and polish | Link detection and confirmation, search across linked services, per-project settings, reliability, NFR measurements | A question about a neighbouring service's contract finds the answer in its knowledge base, labelled with the service; an external agent gets the guidelines via MCP |
+| 5. Agent | Tool calling for every provider, question or request detection, the agent loop, a change set in the chat, build and tests in a copy of the project | A request in the chat ends with a change set whose build and tests pass in the copy; nothing is written without confirmation |
 
 ## 7. Out of scope for the first version
 
 - A shared server-side knowledge base, collaboration and access control.
-- An autonomous agent that runs builds and tests itself and fixes errors iteratively.
+- Running arbitrary commands by the agent: only building and testing a service (FR-11.6).
 - Languages and frameworks other than Java/Kotlin + Spring (indexing as text is possible; "project style" generation is not guaranteed).
 - OCR of scans and parsing of images in documents.
 - Loading pages by URL; connecting Confluence, Jira and other external systems.
@@ -252,4 +264,5 @@ Indexes are derived data: they can always be deleted and rebuilt from sources an
 2. **Multilingual embeddings.** Documents and questions may be in Russian, code in English. The built-in model must be chosen by measurement on a reference set (stage 1).
 3. **PDF parsing.** Tika extracts tables and multi-column layouts with losses. If quality turns out insufficient, consider a dedicated parser.
 4. **Kotlin parsing with tree-sitter.** The grammar is less mature than the Java one. The fallback is to send the file structure from PSI on the plugin side.
-5. **Coexistence with other AI plugins** (JetBrains AI Assistant and others): check that hotkeys and actions do not conflict.
+5. **Tool calling on local models.** Small local models call tools unreliably. Requirement: the agent works with any model that supports tool calling, falls back to the generation pipeline without it (FR-11.7); quality on local models is measured, not promised.
+6. **Coexistence with other AI plugins** (JetBrains AI Assistant and others): check that hotkeys and actions do not conflict.

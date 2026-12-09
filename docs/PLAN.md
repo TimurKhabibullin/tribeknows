@@ -1,6 +1,6 @@
 # TribeKnows: implementation plan
 
-Version 1.0 (2026-11-13). Based on [the requirements](REQUIREMENTS.md), version 0.3. Library versions were checked against Maven Central and the JetBrains documentation as of the document date.
+Version 1.1 (2026-12-09). Based on [the requirements](REQUIREMENTS.md), version 0.4. Library versions were checked against Maven Central and the JetBrains documentation as of the document date.
 
 ## 1. Similar projects
 
@@ -216,9 +216,28 @@ The MCP tools from FR-8.1 call the same `engine` services.
 | Settings | A page in Settings, keys in PasswordSafe |
 | Actions and widget | Editor menu items, status bar indicator |
 
+### 4.12. Agent in the chat
+
+The chat gets a second mode: besides answering questions it carries out requests to change code (FR-11). The generation pipeline of section 4.9 stays: it serves the editor actions, MCP and models without tool calling.
+
+1. **Question or request.** Rules first: a message that starts with an imperative ("add", "write", "fix", "rename", "добавь", "сделай", "исправь") or asks for code in the service is a request; a message with a question word and no imperative is a question. Only ambiguous messages go to the chat model with a one-word answer. The mode is shown in the chat with a switch that repeats the message in the other mode. A bench of labelled messages measures the share of correct decisions.
+2. **Tool calling in `LlmGateway`.** LangChain4j already passes tool specifications and returns tool execution requests for Anthropic, OpenAI, Gemini and Ollama; the gateway gets a request with tools and an answer that is either text or tool calls. The connection test reports whether the model calls tools.
+3. **The loop (`AgentService` in `engine`).** The system prompt holds the service's `guidelines.md`, `code-style.md` and `testing.md` notes, the list of linked services and the IDE context of the message (open file, selection). Each step is one model call; tool calls are run by the core and their results go back. Limits: 30 steps and a token budget per request; the user stops the agent at any moment. Chat history and the last change set are part of the context, so "now add validation" continues the previous request.
+4. **Tools.**
+   - Read: `search_knowledge` (with linked services, section 4.5), `get_note`, `list_services` with links, `read_file` with a line range, `find_files` by glob, `grep`, `find_symbol` from the code index.
+   - Write: `write_file`, `edit_file` (replace an exact fragment), `delete_file`. They change an **overlay** — the change set in memory; later reads see it. After every edit the preliminary checks of ADR 0010 (imports, calls against the project's API) run and their findings go back to the model in the tool result.
+   - Check: `run_build`, `run_tests` (a class or method). They run in the **verification copy**: a copy of the project in the core's data folder, synced incrementally by file state, with the overlay written on top. The user's tree is never touched before Apply. The service's own wrapper (`./gradlew`, `./mvnw`) is used; the output is cut to errors and failed assertions. The first run in a session asks the user.
+   - Paths outside the project's services are refused; there is no shell and no network access.
+5. **Events.** The chat stream (SSE) gets new events: agent step, tool call with a short result, change set, completion. The plugin shows tool calls as collapsed lines and the change set as a card with a diff and "Apply" (the change set dialog from 4.11). After applying, the IDE's problems in the applied files go back to the agent as a new turn when there are any.
+6. **Models without tools** get the 4.9 pipeline for the same request: plan and whole files, the same change set card, no build.
+7. **"Generate tests" with tools** runs the generated test in the verification copy and lets the agent fix it, up to a round limit. Today one test of ten passes on `qwen2.5-coder:7b` (ADR 0010); passing tests are the main target.
+8. **Privacy.** "Local models only" applies to the agent; tool results with code are sent only to the chosen chat or code model.
+
 ## 5. Stages
 
-Estimates are in working days of one full-time developer; for evening work multiply by about three. About 50 days in total.
+Estimates are in working days of one full-time developer; for evening work multiply by about three. About 62 days in total.
+
+**Progress (2026-12-09).** Stages 0–3 are done; stage 4 — tasks 4.1–4.3. Stage 5, the agent, goes next; 4.4–4.7 follow it.
 
 ### Stage 0. Skeleton and risk checks (6 days)
 
@@ -304,6 +323,24 @@ Goal: a working end-to-end path and answers to technical questions before the ma
 
 **Acceptance.** A question about a neighbouring service's contract finds the answer in its knowledge base, labelled with the service; an external agent gets the guidelines via MCP; all non-functional requirements are confirmed by measurements.
 
+### Stage 5. Agent in the chat (12 days)
+
+| # | Task |
+|---|---|
+| 5.1 | Tool calling in `LlmGateway` for Anthropic, OpenAI, Gemini, Ollama and OpenAI-compatible endpoints; text between calls is streamed; the connection test reports tool support |
+| 5.2 | Question or request: rules plus a short model call for ambiguous messages; a bench of 60 labelled messages in Russian and English |
+| 5.3 | `AgentService`: the loop, system prompt with notes and IDE context, step and token limits, cancellation, chat history and the previous change set |
+| 5.4 | Read tools: `search_knowledge`, `get_note`, `list_services`, `read_file`, `find_files`, `grep`, `find_symbol`; the path sandbox |
+| 5.5 | Write tools and the overlay: `write_file`, `edit_file`, `delete_file`; the preliminary checks of ADR 0010 after every edit |
+| 5.6 | Plugin: agent turns in the chat — mode and switch, collapsed tool calls, the change set card with a diff and "Apply", "Stop"; "Generate code…" leaves the editor menu |
+| 5.7 | Verification copy of the project and `run_build`, `run_tests` with the service's wrapper; permission for the first run; output cut to errors |
+| 5.8 | After applying: the IDE's problems go back to the agent; models without tools fall back to the generation pipeline |
+| 5.9 | "Generate tests" through the agent with a test run when the model calls tools |
+| 5.10 | Agent bench on PetClinic: 10 tasks (an endpoint, a field with a migration, a test for a class, fixing a failing test, a change across layers); success means the build and tests pass in the copy; steps, tokens and time per task; a cloud model and a local one |
+| 5.11 | ADR 0012, README and user documentation of the agent |
+
+**Acceptance.** A request in the chat on PetClinic ends with a change set whose build and tests pass in the verification copy; nothing reaches the user's files before "Apply"; the question or request decision is right for at least 95% of the bench; with a cloud model at least 7 of 10 generated tests pass. Results on local models are measured and published, not promised.
+
 ## 6. Requirement coverage
 
 | Requirements | Stage and tasks |
@@ -329,7 +366,7 @@ Goal: a working end-to-end path and answers to technical questions before the ma
 | FR-6.3 | 1.6 |
 | FR-6.4, FR-6.5 | 2.9 (chat — 0.6) |
 | FR-6.6 | 0.6, 1.11 |
-| FR-7.1 | 3.3, 3.4, 3.5 |
+| FR-7.1 | 3.3, 3.4, 3.5, 5.8 |
 | FR-7.2 | 3.1, 3.2 |
 | FR-7.3, FR-7.4, FR-7.5 | 3.6 |
 | FR-7.6 | 3.7 |
@@ -346,13 +383,21 @@ Goal: a working end-to-end path and answers to technical questions before the ma
 | FR-10.3 | 0.5 |
 | FR-10.4 | 1.8, 2.9, 3.3, 3.4 |
 | FR-10.5 | 0.3 |
+| FR-11.1 | 5.2, 5.6 |
+| FR-11.2 | 5.1, 5.3, 5.4 |
+| FR-11.3 | 5.5, 5.6 |
+| FR-11.4 | 5.5, 5.7, 5.8 |
+| FR-11.5 | 5.3, 5.6 |
+| FR-11.6 | 5.4, 5.7 |
+| FR-11.7 | 5.8 |
+| FR-11.8 | 5.9 |
 
 ## 7. Testing
 
 - **Unit tests** — chunking, analysers, RRF, link extractors, note protection.
 - **Core integration tests** — the pipeline on reference documents in every format; LLMs and embeddings are replaced with deterministic stubs.
 - **Plugin tests** — on the IntelliJ Platform test framework: PSI context collection, applying a change set, Undo.
-- **Quality bench (`eval`)** — run manually and before every change to chunking, search or the model: recall@10, MRR, share of correct refusals, share of compiling tests.
+- **Quality bench (`eval`)** — run manually and before every change to chunking, search or the model: recall@10, MRR, share of correct refusals, share of compiling and passing tests, share of agent tasks done, share of correct question or request decisions.
 - **Test project** — an open multi-service Spring project (candidate: Spring PetClinic Microservices) plus one real work service to check on real code.
 
 ## 8. Risks
@@ -367,6 +412,9 @@ Goal: a working end-to-end path and answers to technical questions before the ma
 | The model invents links in notes and answers | Medium | Check every path and source number exists; remove unconfirmed statements |
 | Plugin size (the core with native libraries is about 150 MB) | Low | Acceptable for personal use; the embedding model is downloaded separately |
 | Platform API changes between 2026.1 and 2026.3 | Medium | Run the IntelliJ Plugin Verifier over the whole range in CI |
+| Small local models call tools badly: wrong arguments, loops, no final answer | High | Step limit, strict argument validation with the error returned to the model, fallback to the generation pipeline; measured on the agent bench |
+| The verification copy of a large project takes time and disk space | Medium | Incremental sync by file state, only the service's module is built and tested; the copy is removed with the project |
+| The agent's build runs code of the project | Medium | Only the service's own wrapper with fixed tasks, permission for the first run, no shell; the user's tree is untouched |
 
 ## 9. Review results
 
